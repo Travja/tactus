@@ -6,6 +6,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.travja.tactus.audio.Accent
+import com.travja.tactus.flash.FlashMode
+import com.travja.tactus.flash.FlashSettings
+import com.travja.tactus.flash.FlashStyle
 import com.travja.tactus.rhythm.Rhythm
 import com.travja.tactus.rhythm.Subdivision
 import com.travja.tactus.sound.LayerSound
@@ -27,9 +30,20 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi")
 class MetronomeScreenshotTest {
 
-    private fun snap(name: String, state: MetronomeState, active: Int = -1, sheet: Boolean = false) {
+    private fun snap(
+        name: String,
+        state: MetronomeState,
+        active: Int = -1,
+        flash: Float = 0f,
+        flashAccent: Accent? = null,
+    ) {
         captureRoboImage("build/outputs/roborazzi/$name.png") {
-            Themed { MetronomeContent(state, active, MetronomeActions(), showTimeSignatureInitially = sheet) }
+            Themed {
+                MetronomeContent(
+                    state, active, MetronomeActions(),
+                    flashStrength = { flash }, flashAccent = { flashAccent },
+                )
+            }
         }
     }
 
@@ -84,4 +98,32 @@ class MetronomeScreenshotTest {
             Themed { SoundContent(settings, { _, _ -> }, {}) }
         }
     }
+
+    @Test fun soundSheetFocused() {
+        captureRoboImage("build/outputs/roborazzi/sounds-focused.png") {
+            Themed { SoundContent(SoundSettings(), { _, _ -> }, {}, focus = Accent.NORMAL) }
+        }
+    }
+
+    @Test fun flashSheet() {
+        captureRoboImage("build/outputs/roborazzi/flash.png") {
+            Themed { FlashContent(FlashSettings(mode = FlashMode.BEAT, offsetMs = 35), {}) }
+        }
+    }
+
+    @Test fun flashFullAccent() = snap(
+        "flash-full",
+        MetronomeState(rhythm = Rhythm.of(4, 4), flash = FlashSettings(mode = FlashMode.BEAT), playing = true),
+        active = 0, flash = 0.8f, flashAccent = Accent.STRONG,
+    )
+
+    @Test fun flashBorder() = snap(
+        "flash-border",
+        MetronomeState(
+            rhythm = Rhythm.of(4, 4),
+            flash = FlashSettings(mode = FlashMode.BEAT, style = FlashStyle.BORDER),
+            playing = true,
+        ),
+        active = 1, flash = 1f, flashAccent = Accent.NORMAL,
+    )
 }

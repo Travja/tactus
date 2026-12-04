@@ -5,7 +5,9 @@ import androidx.lifecycle.AndroidViewModel
 import com.travja.tactus.audio.Accent
 import com.travja.tactus.audio.MetronomeEngine
 import com.travja.tactus.audio.Pattern
-import com.travja.tactus.audio.PulseEvent
+import com.travja.tactus.flash.FlashLogic
+import com.travja.tactus.flash.FlashMode
+import com.travja.tactus.flash.FlashSettings
 import com.travja.tactus.rhythm.Groupings
 import com.travja.tactus.rhythm.Rhythm
 import com.travja.tactus.rhythm.Subdivision
@@ -21,8 +23,23 @@ data class MetronomeState(
     val bpm: Int = 120,
     val rhythm: Rhythm = Rhythm.of(4, 4),
     val sounds: SoundSettings = SoundSettings(),
+    val flash: FlashSettings = FlashSettings(),
+    val flashWarningAccepted: Boolean = false,
+    /** A flash mode waiting for the user to accept the photosensitivity warning. */
+    val pendingFlashMode: FlashMode? = null,
     val playing: Boolean = false,
 )
+
+/** What the screen should show on one display frame. */
+data class VisualFrame(
+    val activePulse: Int = -1,
+    val flashStrength: Float = 0f,
+    val flashAccent: Accent? = null,
+) {
+    companion object {
+        val IDLE = VisualFrame()
+    }
+}
 
 class MetronomeViewModel(app: Application) : AndroidViewModel(app) {
     private val engine = MetronomeEngine(app)
@@ -72,13 +89,52 @@ class MetronomeViewModel(app: Application) : AndroidViewModel(app) {
 
     fun previewSound(accent: Accent) = engine.preview(_state.value.sounds, accent)
 
+    fun setFlash(flash: FlashSettings) {
+        val s = _state.value
+        if (flash.mode != FlashMode.OFF && flash.mode != s.flash.mode && !s.flashWarningAccepted) {
+            _state.update { it.copy(pendingFlashMode = flash.mode, flash = flash.copy(mode = it.flash.mode)) }
+        } else {
+            _state.update { it.copy(flash = flash) }
+        }
+    }
+
+    fun acceptFlashWarning() = _state.update {
+        it.copy(
+            flashWarningAccepted = true,
+            flash = it.flash.copy(mode = it.pendingFlashMode ?: it.flash.mode),
+            pendingFlashMode = null,
+        )
+    }
+
+    fun declineFlashWarning() = _state.update { it.copy(pendingFlashMode = null) }
+
     fun togglePlaying() {
         if (engine.isRunning) engine.stop() else engine.start()
         _state.update { it.copy(playing = engine.isRunning) }
     }
 
-    /** The pulse audible right now; polled by the UI once per display frame. */
-    fun currentPulse(): PulseEvent? = engine.currentPulse()
+    /**
+     * What to draw for the display frame starting at [frameTimeNanos] (System.nanoTime base).
+     * Looks slightly ahead to cover the time until the frame reaches the screen, plus the
+     * user's offset.
+     */
+    fun visualFrame(frameTimeNanos: Long): VisualFrame {
+        if (!engine.isRunning) return VisualFrame.IDLE
+        val s = _state.value
+        val at = frameTimeNanos + (DISPLAY_LATENCY_MS - s.flash.offsetMs) * 1_000_000L
+        val frame = engine.playbackFrame(at)
+        val active = engine.pulseAt(frame) ?: return VisualFrame.IDLE
+        var strength = 0f
+        var accent: Accent? = null
+        if (s.flash.mode != FlashMode.OFF) {
+            engine.pulseAt(frame) { FlashLogic.matches(s.flash.mode, it) }?.let { e ->
+                val elapsed = (frame - e.frame).toDouble() / engine.sampleRate
+                strength = FlashLogic.strength(elapsed, e.pulse.duration * 60.0 / s.bpm)
+                accent = e.pulse.accent
+            }
+        }
+        return VisualFrame(active.index, strength, accent)
+    }
 
     private inline fun change(f: (MetronomeState) -> MetronomeState) {
         _state.update(f)
@@ -104,5 +160,8 @@ class MetronomeViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         const val MIN_BPM = 20
         const val MAX_BPM = 400
+
+        /** Rough time from a frame being drawn to it being visible on screen. */
+        const val DISPLAY_LATENCY_MS = 20
     }
 }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -69,7 +70,7 @@ fun TimeSignatureContent(
                 FilledTonalButton(
                     onClick = { onTimeSignature(rhythm.numerator - 1, rhythm.unit) },
                     enabled = rhythm.numerator > 1,
-                ) { Text("−") }
+                ) { Icon(TactusIcons.Remove, contentDescription = "Fewer beats") }
                 Text(
                     "${rhythm.numerator}",
                     style = MaterialTheme.typography.headlineMedium,
@@ -78,7 +79,7 @@ fun TimeSignatureContent(
                 FilledTonalButton(
                     onClick = { onTimeSignature(rhythm.numerator + 1, rhythm.unit) },
                     enabled = rhythm.numerator < MAX_NUMERATOR,
-                ) { Text("+") }
+                ) { Icon(TactusIcons.Add, contentDescription = "More beats") }
                 Text(" / ", style = MaterialTheme.typography.headlineMedium)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

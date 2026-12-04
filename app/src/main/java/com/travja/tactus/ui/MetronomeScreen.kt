@@ -1,6 +1,7 @@
 package com.travja.tactus.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -8,12 +9,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedIconToggleButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -23,6 +28,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,31 +42,44 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.travja.tactus.audio.Accent
+import com.travja.tactus.flash.FlashMode
+import com.travja.tactus.flash.FlashSettings
 import com.travja.tactus.rhythm.Notation
-import com.travja.tactus.sound.LayerSound
 import com.travja.tactus.rhythm.Rhythm
 import com.travja.tactus.rhythm.Subdivision
+import com.travja.tactus.sound.LayerSound
 import kotlin.math.roundToInt
 
 @Composable
 fun MetronomeScreen(modifier: Modifier = Modifier, vm: MetronomeViewModel = viewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
 
-    // Which pulse is sounding right now, read from the audio clock every display frame.
+    // Read the audio clock once per display frame. The active pulse changes a few times a
+    // second (recomposes the grid); flash strength changes every frame (redraws only).
     var activePulse by remember { mutableIntStateOf(-1) }
+    val flashStrength = remember { mutableFloatStateOf(0f) }
+    val flashAccent = remember { mutableStateOf<Accent?>(null) }
     LaunchedEffect(state.playing) {
         if (!state.playing) {
             activePulse = -1
+            flashStrength.floatValue = 0f
             return@LaunchedEffect
         }
         while (true) {
-            withFrameNanos { activePulse = vm.currentPulse()?.index ?: -1 }
+            withFrameNanos { t ->
+                val v = vm.visualFrame(t)
+                activePulse = v.activePulse
+                flashStrength.floatValue = v.flashStrength
+                flashAccent.value = v.flashAccent
+            }
         }
     }
 
     MetronomeContent(
         state = state,
         activePulse = activePulse,
+        flashStrength = { flashStrength.floatValue },
+        flashAccent = { flashAccent.value },
         actions = MetronomeActions(
             setBpm = vm::setBpm,
             setTimeSignature = vm::setTimeSignature,
@@ -72,6 +91,9 @@ fun MetronomeScreen(modifier: Modifier = Modifier, vm: MetronomeViewModel = view
             togglePlaying = vm::togglePlaying,
             setLayerSound = vm::setLayerSound,
             previewSound = vm::previewSound,
+            setFlash = vm::setFlash,
+            acceptFlashWarning = vm::acceptFlashWarning,
+            declineFlashWarning = vm::declineFlashWarning,
         ),
         modifier = modifier,
     )
@@ -89,7 +111,16 @@ data class MetronomeActions(
     val togglePlaying: () -> Unit = {},
     val setLayerSound: (Accent, LayerSound) -> Unit = { _, _ -> },
     val previewSound: (Accent) -> Unit = {},
+    val setFlash: (FlashSettings) -> Unit = {},
+    val acceptFlashWarning: () -> Unit = {},
+    val declineFlashWarning: () -> Unit = {},
 )
+
+private sealed interface Sheet {
+    data object TimeSignature : Sheet
+    data class Sounds(val focus: Accent?) : Sheet
+    data object Flash : Sheet
+}
 
 /** The metronome screen without a ViewModel, so it can be previewed and screenshot-tested. */
 @Composable
@@ -98,92 +129,157 @@ fun MetronomeContent(
     activePulse: Int,
     actions: MetronomeActions,
     modifier: Modifier = Modifier,
-    showTimeSignatureInitially: Boolean = false,
+    flashStrength: () -> Float = { 0f },
+    flashAccent: () -> Accent? = { null },
 ) {
     val rhythm = state.rhythm
-    var showTimeSignature by remember { mutableStateOf(showTimeSignatureInitially) }
-    var showSounds by remember { mutableStateOf(false) }
+    var sheet by remember { mutableStateOf<Sheet?>(null) }
 
-    Column(
-        modifier = modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceEvenly,
-    ) {
-        // Time signature and sounds
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+    Box(modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceEvenly,
         ) {
-            OutlinedButton(onClick = { showTimeSignature = true }) {
-                Text(rhythm.timeSignatureLabel, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                if (!rhythm.groups.all { it == 1 }) {
-                    Text("  ${rhythm.groupingLabel}", style = MaterialTheme.typography.bodyLarge)
+            TopBar(
+                rhythm = rhythm,
+                flashOn = state.flash.mode != FlashMode.OFF,
+                onTimeSignature = { sheet = Sheet.TimeSignature },
+                onFlash = { sheet = Sheet.Flash },
+                onSounds = { sheet = Sheet.Sounds(null) },
+            )
+
+            PulseGrid(
+                rhythm = rhythm,
+                activePulse = activePulse,
+                onTapPulse = actions.cycleAccent,
+                onLongPressPulse = { i ->
+                    val accent = rhythm.effectiveAccents()[i]
+                    sheet = Sheet.Sounds(accent.takeIf { it != Accent.MUTE })
+                },
+            )
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SubdivisionChips(rhythm, Modifier.weight(1f), actions.setSubdivision)
+                if (rhythm.accents != null) {
+                    TextButton(onClick = actions.resetAccents) {
+                        Icon(TactusIcons.Reset, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text(" Reset")
+                    }
                 }
             }
-            OutlinedButton(onClick = { showSounds = true }) {
-                Text("♪ Sounds", style = MaterialTheme.typography.titleMedium)
-            }
-        }
 
-        PulseGrid(rhythm = rhythm, activePulse = activePulse, onTapPulse = actions.cycleAccent)
+            TempoDisplay(state.bpm, rhythm, actions.setTempoPerUnit)
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            SubdivisionChips(rhythm, Modifier.weight(1f), actions.setSubdivision)
-            if (rhythm.accents != null) TextButton(onClick = actions.resetAccents) { Text("Reset") }
-        }
-
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(
-                    "${rhythm.tempoNoteLabel} = ",
-                    fontSize = 32.sp,
-                    modifier = Modifier.padding(bottom = 14.dp),
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StepButton("−5") { actions.setBpm(state.bpm - 5) }
+                    StepButton("−1") { actions.setBpm(state.bpm - 1) }
+                    StepButton("+1") { actions.setBpm(state.bpm + 1) }
+                    StepButton("+5") { actions.setBpm(state.bpm + 5) }
+                }
+                Slider(
+                    value = state.bpm.toFloat(),
+                    onValueChange = { actions.setBpm(it.roundToInt()) },
+                    valueRange = MetronomeViewModel.MIN_BPM.toFloat()..MetronomeViewModel.MAX_BPM.toFloat(),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 )
-                Text(state.bpm.toString(), fontSize = 88.sp, fontWeight = FontWeight.Bold)
             }
-            Text("BPM", style = MaterialTheme.typography.titleMedium)
-            if (rhythm.canToggleTempoUnit) {
-                TempoUnitToggle(rhythm, actions.setTempoPerUnit, Modifier.padding(top = 8.dp))
+
+            FilledIconButton(onClick = actions.togglePlaying, modifier = Modifier.size(88.dp)) {
+                Icon(
+                    if (state.playing) TactusIcons.Stop else TactusIcons.Play,
+                    contentDescription = if (state.playing) "Stop" else "Play",
+                    modifier = Modifier.size(48.dp),
+                )
             }
         }
 
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StepButton("−5") { actions.setBpm(state.bpm - 5) }
-                StepButton("−1") { actions.setBpm(state.bpm - 1) }
-                StepButton("+1") { actions.setBpm(state.bpm + 1) }
-                StepButton("+5") { actions.setBpm(state.bpm + 5) }
-            }
-            Slider(
-                value = state.bpm.toFloat(),
-                onValueChange = { actions.setBpm(it.roundToInt()) },
-                valueRange = MetronomeViewModel.MIN_BPM.toFloat()..MetronomeViewModel.MAX_BPM.toFloat(),
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-            )
-        }
-
-        FilledIconButton(onClick = actions.togglePlaying, modifier = Modifier.size(88.dp)) {
-            Text(if (state.playing) "■" else "▶", fontSize = 36.sp)
-        }
-    }
-
-    if (showSounds) {
-        SoundSheet(
-            settings = state.sounds,
-            onChange = actions.setLayerSound,
-            onPreview = actions.previewSound,
-            onDismiss = { showSounds = false },
+        // Drawn over everything, edge to edge.
+        FlashOverlay(
+            style = state.flash.style,
+            brightness = state.flash.brightness,
+            strength = flashStrength,
+            accent = flashAccent,
         )
     }
 
-    if (showTimeSignature) {
-        TimeSignatureSheet(
+    when (val s = sheet) {
+        Sheet.TimeSignature -> TimeSignatureSheet(
             rhythm = rhythm,
             onTimeSignature = actions.setTimeSignature,
             onGrouping = actions.setGrouping,
-            onDismiss = { showTimeSignature = false },
+            onDismiss = { sheet = null },
         )
+        is Sheet.Sounds -> SoundSheet(
+            settings = state.sounds,
+            onChange = actions.setLayerSound,
+            onPreview = actions.previewSound,
+            onDismiss = { sheet = null },
+            focus = s.focus,
+        )
+        Sheet.Flash -> FlashSheet(state.flash, actions.setFlash, onDismiss = { sheet = null })
+        null -> {}
+    }
+
+    if (state.pendingFlashMode != null) {
+        FlashWarningDialog(onAccept = actions.acceptFlashWarning, onDecline = actions.declineFlashWarning)
+    }
+}
+
+@Composable
+private fun TopBar(
+    rhythm: Rhythm,
+    flashOn: Boolean,
+    onTimeSignature: () -> Unit,
+    onFlash: () -> Unit,
+    onSounds: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        OutlinedButton(onClick = onTimeSignature) {
+            Text(rhythm.timeSignatureLabel, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            if (!rhythm.groups.all { it == 1 }) {
+                Text("  ${rhythm.groupingLabel}", style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+        Box(Modifier.weight(1f))
+        // Lit up when flash is on; tap to open its settings either way.
+        OutlinedIconToggleButton(
+            checked = flashOn,
+            onCheckedChange = { onFlash() },
+            modifier = Modifier.size(52.dp),
+            colors = IconButtonDefaults.outlinedIconToggleButtonColors(
+                checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            ),
+        ) { Icon(TactusIcons.Flash, contentDescription = "Screen flash") }
+        OutlinedIconToggleButton(
+            checked = false,
+            onCheckedChange = { onSounds() },
+            modifier = Modifier.size(52.dp),
+        ) { Icon(TactusIcons.Volume, contentDescription = "Sounds") }
+    }
+}
+
+@Composable
+private fun TempoDisplay(bpm: Int, rhythm: Rhythm, onTempoPerUnit: (Boolean) -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                "${rhythm.tempoNoteLabel} = ",
+                fontSize = 32.sp,
+                modifier = Modifier.padding(bottom = 14.dp),
+            )
+            Text(bpm.toString(), fontSize = 88.sp, fontWeight = FontWeight.Bold)
+        }
+        Text("BPM", style = MaterialTheme.typography.titleMedium)
+        if (rhythm.canToggleTempoUnit) {
+            TempoUnitToggle(rhythm, onTempoPerUnit, Modifier.padding(top = 8.dp))
+        }
     }
 }
 

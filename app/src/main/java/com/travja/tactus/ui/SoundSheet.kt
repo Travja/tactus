@@ -19,8 +19,13 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -38,9 +43,10 @@ fun SoundSheet(
     onChange: (Accent, LayerSound) -> Unit,
     onPreview: (Accent) -> Unit,
     onDismiss: () -> Unit,
+    focus: Accent? = null,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        SoundContent(settings, onChange, onPreview)
+        SoundContent(settings, onChange, onPreview, focus)
     }
 }
 
@@ -55,7 +61,10 @@ fun SoundContent(
     settings: SoundSettings,
     onChange: (Accent, LayerSound) -> Unit,
     onPreview: (Accent) -> Unit,
+    focus: Accent? = null,
 ) {
+    // When opened from a long press, show just that pulse's layer until asked for all.
+    var only by remember(focus) { mutableStateOf(focus) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -65,15 +74,19 @@ fun SoundContent(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Sounds", style = MaterialTheme.typography.titleLarge)
-        layers.forEachIndexed { i, (accent, title, subtitle) ->
+        val shown = layers.filter { only == null || it.first == only }
+        shown.forEachIndexed { i, (accent, title, subtitle) ->
             if (i > 0) HorizontalDivider()
             LayerEditor(
                 title = title,
-                subtitle = subtitle,
+                subtitle = if (only != null) "Applies to every ${title.lowercase()} pulse. Tap a pulse to change its level." else subtitle,
                 layer = settings.forAccent(accent)!!,
                 onChange = { onChange(accent, it) },
                 onPreview = { onPreview(accent) },
             )
+        }
+        if (only != null) {
+            TextButton(onClick = { only = null }) { Text("Show all sounds") }
         }
     }
 }

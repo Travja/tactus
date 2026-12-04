@@ -163,9 +163,9 @@ class MetronomeEngine(context: Context) {
         }
     }
 
-    /** The pulse currently sounding (the latest one whose start has reached the speaker). */
-    fun currentPulse(nowNanos: Long = System.nanoTime()): PulseEvent? =
-        if (running) history.latestAtOrBefore(playbackFrame(nowNanos)) else null
+    /** The latest pulse matching [filter] that started at or before [frame]. */
+    fun pulseAt(frame: Long, filter: (Pulse) -> Boolean = { true }): PulseEvent? =
+        if (running) history.latestAtOrBefore(frame, filter) else null
 }
 
 /** Small thread-safe ring buffer of recently scheduled pulses. */
@@ -179,6 +179,6 @@ internal class PulseHistory(private val capacity: Int) {
 
     @Synchronized fun clear() = events.clear()
 
-    @Synchronized fun latestAtOrBefore(frame: Long): PulseEvent? =
-        events.lastOrNull { it.frame <= frame }
+    @Synchronized fun latestAtOrBefore(frame: Long, filter: (Pulse) -> Boolean = { true }): PulseEvent? =
+        events.lastOrNull { it.frame <= frame && filter(it.pulse) }
 }

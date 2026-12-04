@@ -2,7 +2,7 @@ package com.travja.tactus.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -20,12 +20,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.travja.tactus.audio.Accent
 import com.travja.tactus.rhythm.Rhythm
 
 /**
- * One bar per pulse, grouped by beat. Bar height shows the accent; tap a bar to change it.
+ * One bar per pulse, grouped by beat. Bar height shows the accent; tap a bar to change it,
+ * long-press it to change its sound.
  * The beat currently sounding gets a highlighted background, the pulse a full-strength color.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -34,8 +38,10 @@ fun PulseGrid(
     rhythm: Rhythm,
     activePulse: Int,
     onTapPulse: (Int) -> Unit,
+    onLongPressPulse: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val haptics = LocalHapticFeedback.current
     val accents = rhythm.effectiveAccents()
     val beats = rhythm.pulseBeats()
     val activeBeat = beats.getOrNull(activePulse) ?: -1
@@ -74,6 +80,10 @@ fun PulseGrid(
                         active = i == activePulse,
                         width = barWidth,
                         onClick = { onTapPulse(i) },
+                        onLongClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLongPressPulse(i)
+                        },
                     )
                 }
             }
@@ -82,7 +92,13 @@ fun PulseGrid(
 }
 
 @Composable
-private fun PulseBar(accent: Accent, active: Boolean, width: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
+private fun PulseBar(
+    accent: Accent,
+    active: Boolean,
+    width: Dp,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
     val base = if (accent == Accent.STRONG) scheme.tertiary else scheme.primary
     val color = base.copy(alpha = if (active) 1f else 0.45f)
@@ -94,7 +110,7 @@ private fun PulseBar(accent: Accent, active: Boolean, width: androidx.compose.ui
     }
     // The tap target is the full height, not just the visible bar.
     Box(
-        modifier = Modifier.width(width).fillMaxHeight().clickable(onClick = onClick),
+        modifier = Modifier.width(width).fillMaxHeight().combinedClickable(onClick = onClick, onLongClick = onLongClick),
         contentAlignment = Alignment.BottomCenter,
     ) {
         val shape = RoundedCornerShape(4.dp)

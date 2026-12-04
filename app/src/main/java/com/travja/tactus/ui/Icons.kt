@@ -1,0 +1,35 @@
+package com.travja.tactus.ui
+
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.unit.dp
+
+/**
+ * The handful of Material icons the app uses (paths from Google's Material Icons,
+ * Apache 2.0), defined here to avoid pulling in the multi-megabyte icon library.
+ */
+object TactusIcons {
+    val Play = icon("Play", "M8,5v14l11,-7z")
+    val Stop = icon("Stop", "M6,6h12v12H6z")
+    val Volume = icon(
+        "Volume",
+        "M3,9v6h4l5,5V4L7,9H3zM16.5,12c0,-1.77 -1.02,-3.29 -2.5,-4.03v8.05c1.48,-0.73 2.5,-2.25 2.5,-4.02z" +
+            "M14,3.23v2.06c2.89,0.86 5,3.54 5,6.71s-2.11,5.85 -5,6.71v2.06c4.01,-0.91 7,-4.49 7,-8.77" +
+            "s-2.99,-7.86 -7,-8.77z",
+    )
+    val Flash = icon("Flash", "M7,2v11h3v9l7,-12h-4l4,-8z")
+    val Reset = icon(
+        "Reset",
+        "M17.65,6.35C16.2,4.9 14.21,4 12,4c-4.42,0 -7.99,3.58 -7.99,8s3.57,8 7.99,8c3.73,0 6.84,-2.55 " +
+            "7.73,-6h-2.08c-0.82,2.33 -3.04,4 -5.65,4 -3.31,0 -6,-2.69 -6,-6s2.69,-6 6,-6c1.66,0 3.14,0.69 " +
+            "4.22,1.78L13,11h7V4l-2.35,2.35z",
+    )
+    val Add = icon("Add", "M19,13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z")
+    val Remove = icon("Remove", "M19,13H5v-2h14v2z")
+
+    private fun icon(name: String, path: String): ImageVector =
+        ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
+            .addPath(pathData = addPathNodes(path), fill = SolidColor(androidx.compose.ui.graphics.Color.Black))
+            .build()
+}
