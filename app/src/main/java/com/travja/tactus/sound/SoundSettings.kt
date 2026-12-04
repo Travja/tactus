@@ -30,24 +30,41 @@ data class LayerSound(
     val gain: Float get() = volume * volume
 }
 
-/** One sound per audible accent level. Muted pulses make no sound. */
+/** The independently configurable sounds: one per audible accent level, plus the practice count-in. */
+enum class SoundLayer(val title: String, val description: String) {
+    ACCENT("Accent", "Downbeats, and any pulse you set to strong"),
+    NORMAL("Normal", "Beats"),
+    SOFT("Soft", "Subdivisions"),
+    COUNT_IN("Count-in", "Practice mode's count before each run");
+
+    companion object {
+        fun of(a: Accent): SoundLayer? = when (a) {
+            Accent.STRONG -> ACCENT
+            Accent.NORMAL -> NORMAL
+            Accent.SOFT -> SOFT
+            Accent.MUTE -> null
+        }
+    }
+}
+
 @Serializable
 data class SoundSettings(
     val accent: LayerSound = LayerSound(SoundType.CLICK, Pitch.HIGH, 1.0f),
     val normal: LayerSound = LayerSound(SoundType.CLICK, Pitch.MID, 0.85f),
     val soft: LayerSound = LayerSound(SoundType.CLICK, Pitch.MID, 0.6f),
+    val countIn: LayerSound = LayerSound(SoundType.BEEP, Pitch.HIGH, 0.9f),
 ) {
-    fun forAccent(a: Accent): LayerSound? = when (a) {
-        Accent.STRONG -> accent
-        Accent.NORMAL -> normal
-        Accent.SOFT -> soft
-        Accent.MUTE -> null
+    operator fun get(layer: SoundLayer): LayerSound = when (layer) {
+        SoundLayer.ACCENT -> accent
+        SoundLayer.NORMAL -> normal
+        SoundLayer.SOFT -> soft
+        SoundLayer.COUNT_IN -> countIn
     }
 
-    fun with(a: Accent, layer: LayerSound): SoundSettings = when (a) {
-        Accent.STRONG -> copy(accent = layer)
-        Accent.NORMAL -> copy(normal = layer)
-        Accent.SOFT -> copy(soft = layer)
-        Accent.MUTE -> this
+    fun with(layer: SoundLayer, sound: LayerSound): SoundSettings = when (layer) {
+        SoundLayer.ACCENT -> copy(accent = sound)
+        SoundLayer.NORMAL -> copy(normal = sound)
+        SoundLayer.SOFT -> copy(soft = sound)
+        SoundLayer.COUNT_IN -> copy(countIn = sound)
     }
 }

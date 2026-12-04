@@ -69,6 +69,13 @@ import com.travja.tactus.rhythm.Notation
 import com.travja.tactus.rhythm.Rhythm
 import com.travja.tactus.rhythm.Subdivision
 import com.travja.tactus.sound.LayerSound
+import com.travja.tactus.sound.SoundLayer
+import com.travja.tactus.audio.PracticePosition
+import com.travja.tactus.practice.PracticeSettings
+import androidx.compose.material3.Card
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.ui.graphics.vector.ImageVector
 import kotlin.math.roundToInt
 
 @Composable
@@ -104,18 +111,27 @@ fun MetronomeScreen(modifier: Modifier = Modifier) {
     var activePulse by remember { mutableIntStateOf(-1) }
     val flashStrength = remember { mutableFloatStateOf(0f) }
     val flashAccent = remember { mutableStateOf<Accent?>(null) }
+    var practicePosition by remember { mutableStateOf<PracticePosition?>(null) }
+    var celebrate by remember { mutableStateOf(false) }
     LaunchedEffect(state.playing) {
         if (!state.playing) {
             activePulse = -1
             flashStrength.floatValue = 0f
+            practicePosition = null
             return@LaunchedEffect
         }
+        var celebrated = false
         while (true) {
             withFrameNanos { t ->
                 val v = vm.visualFrame(t)
                 activePulse = v.activePulse
                 flashStrength.floatValue = v.flashStrength
                 flashAccent.value = v.flashAccent
+                if (v.practice != practicePosition) practicePosition = v.practice
+                if (v.practice?.goalReached == true && !celebrated) {
+                    celebrated = true
+                    celebrate = true
+                }
             }
         }
     }
@@ -123,6 +139,9 @@ fun MetronomeScreen(modifier: Modifier = Modifier) {
     MetronomeContent(
         state = state,
         activePulse = activePulse,
+        practicePosition = practicePosition,
+        celebrate = celebrate,
+        onCelebrationDone = { celebrate = false },
         flashStrength = { flashStrength.floatValue },
         flashAccent = { flashAccent.value },
         actions = MetronomeActions(
@@ -140,6 +159,9 @@ fun MetronomeScreen(modifier: Modifier = Modifier) {
             setFlash = vm::setFlash,
             acceptFlashWarning = vm::acceptFlashWarning,
             declineFlashWarning = vm::declineFlashWarning,
+            setPractice = vm::setPractice,
+            startPractice = vm::startPractice,
+            endPractice = { celebrate = false; vm.endPractice() },
         ),
         modifier = modifier,
     )
@@ -156,17 +178,21 @@ data class MetronomeActions(
     val resetAccents: () -> Unit = {},
     val togglePlaying: () -> Unit = {},
     val tap: () -> Unit = {},
-    val setLayerSound: (Accent, LayerSound) -> Unit = { _, _ -> },
-    val previewSound: (Accent) -> Unit = {},
+    val setLayerSound: (SoundLayer, LayerSound) -> Unit = { _, _ -> },
+    val previewSound: (SoundLayer) -> Unit = {},
     val setFlash: (FlashSettings) -> Unit = {},
     val acceptFlashWarning: () -> Unit = {},
     val declineFlashWarning: () -> Unit = {},
+    val setPractice: (PracticeSettings) -> Unit = {},
+    val startPractice: () -> Unit = {},
+    val endPractice: () -> Unit = {},
 )
 
 private sealed interface Sheet {
     data object TimeSignature : Sheet
-    data class Sounds(val focus: Accent?) : Sheet
+    data class Sounds(val focus: SoundLayer?) : Sheet
     data object Flash : Sheet
+    data object Practice : Sheet
 }
 
 /** The metronome screen without a ViewModel, so it can be previewed and screenshot-tested. */
@@ -178,6 +204,9 @@ fun MetronomeContent(
     modifier: Modifier = Modifier,
     flashStrength: () -> Float = { 0f },
     flashAccent: () -> Accent? = { null },
+    practicePosition: PracticePosition? = null,
+    celebrate: Boolean = false,
+    onCelebrationDone: () -> Unit = {},
 ) {
     val rhythm = state.rhythm
     var sheet by remember { mutableStateOf<Sheet?>(null) }
@@ -191,7 +220,9 @@ fun MetronomeContent(
             TopBar(
                 rhythm = rhythm,
                 flashOn = state.flash.mode != FlashMode.OFF,
+                practiceOn = state.practiceActive,
                 onTimeSignature = { sheet = Sheet.TimeSignature },
+                onPractice = { sheet = Sheet.Practice },
                 onFlash = { sheet = Sheet.Flash },
                 onSounds = { sheet = Sheet.Sounds(null) },
             )
@@ -202,7 +233,7 @@ fun MetronomeContent(
                 onTapPulse = actions.cycleAccent,
                 onLongPressPulse = { i ->
                     val accent = rhythm.effectiveAccents()[i]
-                    sheet = Sheet.Sounds(accent.takeIf { it != Accent.MUTE })
+                    sheet = Sheet.Sounds(SoundLayer.of(accent))
                 },
             )
 
@@ -216,9 +247,20 @@ fun MetronomeContent(
                 }
             }
 
-            TempoDisplay(state.bpm, rhythm, actions.setTempoPerUnit)
+            val shownBpm = if (state.practiceActive) {
+                practicePosition?.bpm?.roundToInt() ?: state.practice.startBpm
+            } else state.bpm
+            TempoDisplay(shownBpm, rhythm, actions.setTempoPerUnit, allowToggle = !state.practiceActive)
 
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            if (state.practiceActive) {
+                PracticeCard(
+                    settings = state.practice,
+                    position = practicePosition,
+                    playing = state.playing,
+                    onEdit = { sheet = Sheet.Practice },
+                    onEnd = actions.endPractice,
+                )
+            } else Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     StepButton("−5") { actions.setBpm(state.bpm - 5) }
                     StepButton("−1") { actions.setBpm(state.bpm - 1) }
@@ -250,6 +292,14 @@ fun MetronomeContent(
             strength = flashStrength,
             accent = flashAccent,
         )
+
+        if (celebrate) {
+            Celebration(
+                goalBpm = state.practice.goalBpm,
+                onKeepGoing = onCelebrationDone,
+                onEnd = actions.endPractice,
+            )
+        }
     }
 
     when (val s = sheet) {
@@ -267,6 +317,17 @@ fun MetronomeContent(
             focus = s.focus,
         )
         Sheet.Flash -> FlashSheet(state.flash, actions.setFlash, onDismiss = { sheet = null })
+        Sheet.Practice -> PracticeSheet(
+            settings = state.practice,
+            rhythm = rhythm,
+            active = state.practiceActive,
+            onChange = actions.setPractice,
+            onStart = {
+                sheet = null
+                actions.startPractice()
+            },
+            onDismiss = { sheet = null },
+        )
         null -> {}
     }
 
@@ -279,7 +340,9 @@ fun MetronomeContent(
 private fun TopBar(
     rhythm: Rhythm,
     flashOn: Boolean,
+    practiceOn: Boolean,
     onTimeSignature: () -> Unit,
+    onPractice: () -> Unit,
     onFlash: () -> Unit,
     onSounds: () -> Unit,
 ) {
@@ -295,26 +358,72 @@ private fun TopBar(
             }
         }
         Box(Modifier.weight(1f))
-        // Lit up when flash is on; tap to open its settings either way.
-        OutlinedIconToggleButton(
-            checked = flashOn,
-            onCheckedChange = { onFlash() },
-            modifier = Modifier.size(52.dp),
-            colors = IconButtonDefaults.outlinedIconToggleButtonColors(
-                checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            ),
-        ) { Icon(TactusIcons.Flash, contentDescription = "Screen flash") }
-        OutlinedIconToggleButton(
-            checked = false,
-            onCheckedChange = { onSounds() },
-            modifier = Modifier.size(52.dp),
-        ) { Icon(TactusIcons.Volume, contentDescription = "Sounds") }
+        // Lit up when the feature is on; tap to open its settings either way.
+        TopBarButton(TactusIcons.TrendingUp, "Practice", practiceOn, onPractice)
+        TopBarButton(TactusIcons.Flash, "Screen flash", flashOn, onFlash)
+        TopBarButton(TactusIcons.Volume, "Sounds", false, onSounds)
     }
 }
 
 @Composable
-private fun TempoDisplay(bpm: Int, rhythm: Rhythm, onTempoPerUnit: (Boolean) -> Unit) {
+private fun TopBarButton(icon: ImageVector, description: String, on: Boolean, onClick: () -> Unit) {
+    OutlinedIconToggleButton(
+        checked = on,
+        onCheckedChange = { onClick() },
+        modifier = Modifier.size(48.dp),
+        colors = IconButtonDefaults.outlinedIconToggleButtonColors(
+            checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+            checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        ),
+    ) { Icon(icon, contentDescription = description) }
+}
+
+@Composable
+private fun PracticeCard(
+    settings: PracticeSettings,
+    position: PracticePosition?,
+    playing: Boolean,
+    onEdit: () -> Unit,
+    onEnd: () -> Unit,
+) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(TactusIcons.TrendingUp, contentDescription = null, modifier = Modifier.size(20.dp))
+                Text(
+                    "  Practice  ${settings.startBpm} → ${settings.goalBpm}",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onEdit) { Text("Edit") }
+                IconButton(onClick = onEnd) { Icon(TactusIcons.Close, contentDescription = "End practice") }
+            }
+            val bpm = position?.bpm ?: settings.startBpm.toDouble()
+            val span = settings.goalBpm - settings.startBpm
+            val progress = if (span <= 0) 1f else ((bpm - settings.startBpm) / span).toFloat().coerceIn(0f, 1f)
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.fillMaxWidth().padding(end = 12.dp, top = 4.dp, bottom = 10.dp),
+            )
+            val status = when {
+                !playing || position == null -> "Press play to start at ${settings.startBpm}"
+                position.countIn > 0 -> "Count-in  ${position.countIn} of ${settings.countInBeats}"
+                else -> "Run ${position.run} of ${settings.runsPerTempo}  ·  " +
+                    "Measure ${position.measure} of ${settings.phraseMeasures}"
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(status, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                if (position?.goalReached == true) {
+                    Text("Goal reached ✓", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.padding(end = 12.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TempoDisplay(bpm: Int, rhythm: Rhythm, onTempoPerUnit: (Boolean) -> Unit, allowToggle: Boolean = true) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
@@ -325,7 +434,7 @@ private fun TempoDisplay(bpm: Int, rhythm: Rhythm, onTempoPerUnit: (Boolean) -> 
             Text(bpm.toString(), fontSize = 88.sp, fontWeight = FontWeight.Bold)
         }
         Text("BPM", style = MaterialTheme.typography.titleMedium)
-        if (rhythm.canToggleTempoUnit) {
+        if (rhythm.canToggleTempoUnit && allowToggle) {
             TempoUnitToggle(rhythm, onTempoPerUnit, Modifier.padding(top = 8.dp))
         }
     }

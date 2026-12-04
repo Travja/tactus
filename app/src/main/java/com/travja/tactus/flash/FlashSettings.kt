@@ -38,11 +38,15 @@ object FlashLogic {
     /** Longest a flash lasts; shorter when pulses are fast so flashes stay distinct. */
     const val MAX_FLASH_SECONDS = 0.09
 
-    fun matches(mode: FlashMode, pulse: Pulse): Boolean = pulse.accent != Accent.MUTE && when (mode) {
-        FlashMode.OFF -> false
-        FlashMode.MEASURE -> pulse.isMeasureStart
-        FlashMode.BEAT -> pulse.isBeatStart
-        FlashMode.ALL -> true
+    fun matches(mode: FlashMode, pulse: Pulse): Boolean = pulse.accent != Accent.MUTE && when {
+        mode == FlashMode.OFF -> false
+        pulse.isCountIn -> true // practice count-ins always flash, so you can see the new tempo
+        else -> when (mode) {
+            FlashMode.OFF -> false
+            FlashMode.MEASURE -> pulse.isMeasureStart
+            FlashMode.BEAT -> pulse.isBeatStart
+            FlashMode.ALL -> true
+        }
     }
 
     /** Flash strength 0..1, [elapsed] seconds after a pulse lasting [pulseSeconds] began. */

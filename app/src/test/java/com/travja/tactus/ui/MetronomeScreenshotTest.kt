@@ -8,6 +8,9 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import com.travja.tactus.audio.Accent
 import com.travja.tactus.flash.FlashMode
 import com.travja.tactus.playback.MetronomeState
+import com.travja.tactus.audio.PracticePosition
+import com.travja.tactus.practice.PracticeSettings
+import com.travja.tactus.sound.SoundLayer
 import com.travja.tactus.flash.FlashSettings
 import com.travja.tactus.flash.FlashStyle
 import com.travja.tactus.rhythm.Rhythm
@@ -37,12 +40,14 @@ class MetronomeScreenshotTest {
         active: Int = -1,
         flash: Float = 0f,
         flashAccent: Accent? = null,
+        practice: PracticePosition? = null,
     ) {
         captureRoboImage("build/outputs/roborazzi/$name.png") {
             Themed {
                 MetronomeContent(
                     state, active, MetronomeActions(),
                     flashStrength = { flash }, flashAccent = { flashAccent },
+                    practicePosition = practice,
                 )
             }
         }
@@ -102,7 +107,7 @@ class MetronomeScreenshotTest {
 
     @Test fun soundSheetFocused() {
         captureRoboImage("build/outputs/roborazzi/sounds-focused.png") {
-            Themed { SoundContent(SoundSettings(), { _, _ -> }, {}, focus = Accent.NORMAL) }
+            Themed { SoundContent(SoundSettings(), { _, _ -> }, {}, focus = SoundLayer.NORMAL) }
         }
     }
 
@@ -127,4 +132,36 @@ class MetronomeScreenshotTest {
         ),
         active = 1, flash = 1f, flashAccent = Accent.NORMAL,
     )
+
+    @Test fun practiceSheet() {
+        captureRoboImage("build/outputs/roborazzi/practice-sheet.png") {
+            Themed { PracticeContent(PracticeSettings(), Rhythm.of(4, 4), active = false, onChange = {}, onStart = {}) }
+        }
+    }
+
+    @Test fun practiceRunning() = snap(
+        "practice-running",
+        MetronomeState(rhythm = Rhythm.of(4, 4), practiceActive = true, playing = true),
+        active = 2,
+        practice = PracticePosition(bpm = 95.0, run = 2, measure = 3, countIn = 0, goalReached = false),
+    )
+
+    @Test fun practiceCountIn() = snap(
+        "practice-countin",
+        MetronomeState(rhythm = Rhythm.of(6, 8), practiceActive = true, playing = true),
+        practice = PracticePosition(bpm = 100.0, run = 1, measure = 0, countIn = 3, goalReached = false),
+    )
+
+    @Test fun celebration() {
+        captureRoboImage("build/outputs/roborazzi/celebration.png") {
+            Themed {
+                MetronomeContent(
+                    MetronomeState(rhythm = Rhythm.of(4, 4), practiceActive = true, playing = true),
+                    0, MetronomeActions(),
+                    practicePosition = PracticePosition(120.0, 1, 2, 0, goalReached = true),
+                )
+                Celebration(goalBpm = 120, onKeepGoing = {}, onEnd = {}, seconds = 1.6f)
+            }
+        }
+    }
 }

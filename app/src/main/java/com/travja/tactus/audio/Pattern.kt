@@ -12,6 +12,7 @@ enum class Accent { STRONG, NORMAL, SOFT, MUTE }
  * @param isBeatStart true for the first pulse of a beat (as opposed to a subdivision).
  * @param isMeasureStart true for the first pulse of the measure.
  * @param beatIndex which beat of the measure this pulse belongs to (0-based).
+ * @param isCountIn true for practice-mode count-in clicks, which are not part of the measure.
  */
 data class Pulse(
     val duration: Double,
@@ -19,6 +20,7 @@ data class Pulse(
     val isBeatStart: Boolean,
     val isMeasureStart: Boolean,
     val beatIndex: Int = 0,
+    val isCountIn: Boolean = false,
 )
 
 /** One measure of pulses. The sequencer loops it. */
@@ -44,5 +46,48 @@ data class Pattern(val pulses: List<Pulse>) {
     }
 }
 
-/** A pulse that the sequencer has scheduled, with the exact output frame it starts on. */
-data class PulseEvent(val index: Int, val pulse: Pulse, val frame: Long)
+/**
+ * A pulse that the sequencer has scheduled, with the exact output frame it starts on.
+ *
+ * @param index position in the measure's pattern, or -1 for a count-in click.
+ * @param bpm the tempo in effect for this pulse.
+ * @param practice where practice mode is, if it is running.
+ */
+data class PulseEvent(
+    val index: Int,
+    val pulse: Pulse,
+    val frame: Long,
+    val bpm: Double = 0.0,
+    val practice: PracticePosition? = null,
+)
+
+/** Practice mode as the sequencer runs it: tempos in BPM, counts in tempo beats. */
+data class PracticeProgram(
+    val startBpm: Double,
+    val goalBpm: Double,
+    val stepBpm: Double,
+    val runsPerTempo: Int,
+    val phraseMeasures: Int,
+    val countInBeats: Int,
+) {
+    init {
+        require(startBpm > 0 && goalBpm > 0 && stepBpm > 0)
+        require(runsPerTempo >= 1 && phraseMeasures >= 1 && countInBeats >= 0)
+    }
+}
+
+/**
+ * Where practice mode is at one pulse.
+ *
+ * @param run 1-based run at the current tempo.
+ * @param measure 1-based measure of the phrase, or 0 during a count-in.
+ * @param countIn 1-based count-in click, or 0 while the phrase plays.
+ * @param goalReached true once all runs at the goal tempo have been played.
+ */
+data class PracticePosition(
+    val bpm: Double,
+    val run: Int,
+    val measure: Int,
+    val countIn: Int,
+    val goalReached: Boolean,
+)

@@ -10,6 +10,7 @@ class SoundSet(
     private val strong: Voice?,
     private val normal: Voice?,
     private val soft: Voice?,
+    val countIn: Voice?,
 ) {
     class Voice(val data: FloatArray, val gain: Float)
 
@@ -20,10 +21,17 @@ class SoundSet(
         Accent.MUTE -> null
     }
 
+    fun forLayer(layer: SoundLayer): Voice? = when (layer) {
+        SoundLayer.ACCENT -> strong
+        SoundLayer.NORMAL -> normal
+        SoundLayer.SOFT -> soft
+        SoundLayer.COUNT_IN -> countIn
+    }
+
     companion object {
         fun build(settings: SoundSettings, sampleRate: Int, cache: SampleCache = SampleCache(sampleRate)): SoundSet {
             fun voice(l: LayerSound) = if (l.gain > 0f) Voice(cache.get(l.type, l.pitch), l.gain) else null
-            return SoundSet(voice(settings.accent), voice(settings.normal), voice(settings.soft))
+            return SoundSet(voice(settings.accent), voice(settings.normal), voice(settings.soft), voice(settings.countIn))
         }
     }
 }

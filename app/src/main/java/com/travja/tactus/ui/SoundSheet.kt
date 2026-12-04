@@ -29,9 +29,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.travja.tactus.audio.Accent
 import com.travja.tactus.sound.LayerSound
 import com.travja.tactus.sound.Pitch
+import com.travja.tactus.sound.SoundLayer
 import com.travja.tactus.sound.SoundSettings
 import com.travja.tactus.sound.SoundType
 import kotlin.math.roundToInt
@@ -40,28 +40,22 @@ import kotlin.math.roundToInt
 @Composable
 fun SoundSheet(
     settings: SoundSettings,
-    onChange: (Accent, LayerSound) -> Unit,
-    onPreview: (Accent) -> Unit,
+    onChange: (SoundLayer, LayerSound) -> Unit,
+    onPreview: (SoundLayer) -> Unit,
     onDismiss: () -> Unit,
-    focus: Accent? = null,
+    focus: SoundLayer? = null,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         SoundContent(settings, onChange, onPreview, focus)
     }
 }
 
-private val layers = listOf(
-    Triple(Accent.STRONG, "Accent", "Downbeats, and any pulse you set to strong"),
-    Triple(Accent.NORMAL, "Normal", "Beats"),
-    Triple(Accent.SOFT, "Soft", "Subdivisions"),
-)
-
 @Composable
 fun SoundContent(
     settings: SoundSettings,
-    onChange: (Accent, LayerSound) -> Unit,
-    onPreview: (Accent) -> Unit,
-    focus: Accent? = null,
+    onChange: (SoundLayer, LayerSound) -> Unit,
+    onPreview: (SoundLayer) -> Unit,
+    focus: SoundLayer? = null,
 ) {
     // When opened from a long press, show just that pulse's layer until asked for all.
     var only by remember(focus) { mutableStateOf(focus) }
@@ -74,15 +68,17 @@ fun SoundContent(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Sounds", style = MaterialTheme.typography.titleLarge)
-        val shown = layers.filter { only == null || it.first == only }
-        shown.forEachIndexed { i, (accent, title, subtitle) ->
+        val shown = SoundLayer.entries.filter { only == null || it == only }
+        shown.forEachIndexed { i, layer ->
             if (i > 0) HorizontalDivider()
             LayerEditor(
-                title = title,
-                subtitle = if (only != null) "Applies to every ${title.lowercase()} pulse. Tap a pulse to change its level." else subtitle,
-                layer = settings.forAccent(accent)!!,
-                onChange = { onChange(accent, it) },
-                onPreview = { onPreview(accent) },
+                title = layer.title,
+                subtitle = if (only != null && layer != SoundLayer.COUNT_IN) {
+                    "Applies to every ${layer.title.lowercase()} pulse. Tap a pulse to change its level."
+                } else layer.description,
+                layer = settings[layer],
+                onChange = { onChange(layer, it) },
+                onPreview = { onPreview(layer) },
             )
         }
         if (only != null) {

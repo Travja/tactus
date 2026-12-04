@@ -9,6 +9,8 @@ import com.travja.tactus.audio.Pattern
 import com.travja.tactus.flash.FlashLogic
 import com.travja.tactus.flash.FlashMode
 import com.travja.tactus.flash.FlashSettings
+import com.travja.tactus.audio.PracticePosition
+import com.travja.tactus.practice.PracticeSettings
 import com.travja.tactus.rhythm.Groupings
 import com.travja.tactus.rhythm.Rhythm
 import com.travja.tactus.rhythm.Subdivision
@@ -16,6 +18,7 @@ import com.travja.tactus.settings.SavedSettings
 import com.travja.tactus.settings.SettingsStore
 import com.travja.tactus.settings.TapTempo
 import com.travja.tactus.sound.LayerSound
+import com.travja.tactus.sound.SoundLayer
 import com.travja.tactus.sound.SoundSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,12 +44,16 @@ data class MetronomeState(
     val flashWarningAccepted: Boolean = false,
     /** A flash mode waiting for the user to accept the photosensitivity warning. */
     val pendingFlashMode: FlashMode? = null,
+    val practice: PracticeSettings = PracticeSettings(),
+    /** Practice mode is on: play runs the practice routine instead of a steady tempo. */
+    val practiceActive: Boolean = false,
     val playing: Boolean = false,
 ) {
-    fun toSaved() = SavedSettings(bpm, rhythm, sounds, flash, flashWarningAccepted)
+    fun toSaved() = SavedSettings(bpm, rhythm, sounds, flash, flashWarningAccepted, practice)
 
     companion object {
-        fun from(s: SavedSettings) = MetronomeState(s.bpm, s.rhythm, s.sounds, s.flash, s.flashWarningAccepted)
+        fun from(s: SavedSettings) =
+            MetronomeState(s.bpm, s.rhythm, s.sounds, s.flash, s.flashWarningAccepted, practice = s.practice)
     }
 }
 
@@ -55,6 +62,7 @@ data class VisualFrame(
     val activePulse: Int = -1,
     val flashStrength: Float = 0f,
     val flashAccent: Accent? = null,
+    val practice: PracticePosition? = null,
 ) {
     companion object {
         val IDLE = VisualFrame()
@@ -86,8 +94,8 @@ class MetronomeController(context: Context) {
         _state.map { it.toSaved() }.distinctUntilChanged().drop(1).debounce(400)
             .onEach(store::save).launchIn(scope)
         // Keep the notification's text current while playing.
-        _state.map { Triple(it.playing, it.bpm, it.rhythm.timeSignatureLabel) }.distinctUntilChanged()
-            .onEach { if (it.first) PlaybackService.refresh(app) }.launchIn(scope)
+        _state.map { listOf(it.playing, it.bpm, it.rhythm.timeSignatureLabel, it.practiceActive) }.distinctUntilChanged()
+            .onEach { if (_state.value.playing) PlaybackService.refresh(app) }.launchIn(scope)
     }
 
     fun setBpm(bpm: Int) = change { it.copy(bpm = bpm.coerceIn(MIN_BPM, MAX_BPM)) }
@@ -123,11 +131,28 @@ class MetronomeController(context: Context) {
 
     fun resetAccents() = change { it.copy(rhythm = it.rhythm.copy(accents = null)) }
 
-    fun setLayerSound(accent: Accent, layer: LayerSound) = change {
-        it.copy(sounds = it.sounds.with(accent, layer))
+    fun setLayerSound(layer: SoundLayer, sound: LayerSound) = change {
+        it.copy(sounds = it.sounds.with(layer, sound))
     }
 
-    fun previewSound(accent: Accent) = engine.preview(_state.value.sounds, accent)
+    fun previewSound(layer: SoundLayer) = engine.preview(_state.value.sounds, layer)
+
+    fun setPractice(p: PracticeSettings) = _state.update {
+        it.copy(practice = p.normalized(MIN_BPM, MAX_BPM))
+    }
+
+    /** Turn practice mode on and start the routine from the beginning. */
+    fun startPractice() {
+        stop()
+        _state.update { it.copy(practiceActive = true) }
+        start()
+    }
+
+    /** Leave practice mode; the main tempo is unchanged. */
+    fun endPractice() {
+        stop()
+        _state.update { it.copy(practiceActive = false) }
+    }
 
     fun setFlash(flash: FlashSettings) {
         val s = _state.value
@@ -152,6 +177,8 @@ class MetronomeController(context: Context) {
 
     fun start() {
         if (engine.isRunning) return
+        val s = _state.value
+        engine.practice = if (s.practiceActive) s.practice.toProgram() else null
         engine.start()
         _state.update { it.copy(playing = true) }
         ContextCompat.startForegroundService(app, Intent(app, PlaybackService::class.java))
@@ -165,7 +192,10 @@ class MetronomeController(context: Context) {
     }
 
     /** One line for the notification, e.g. "♩ = 120 · 4/4". */
-    fun summary(): String = _state.value.let { "${it.rhythm.tempoNoteLabel} = ${it.bpm} · ${it.rhythm.timeSignatureLabel}" }
+    fun summary(): String = _state.value.let {
+        if (it.practiceActive) "Practice ${it.practice.startBpm} → ${it.practice.goalBpm} · ${it.rhythm.timeSignatureLabel}"
+        else "${it.rhythm.tempoNoteLabel} = ${it.bpm} · ${it.rhythm.timeSignatureLabel}"
+    }
 
     /**
      * What to draw for the display frame starting at [frameTimeNanos] (System.nanoTime base).
@@ -183,11 +213,11 @@ class MetronomeController(context: Context) {
         if (s.flash.mode != FlashMode.OFF) {
             engine.pulseAt(frame) { FlashLogic.matches(s.flash.mode, it) }?.let { e ->
                 val elapsed = (frame - e.frame).toDouble() / engine.sampleRate
-                strength = FlashLogic.strength(elapsed, e.pulse.duration * 60.0 / s.bpm)
+                strength = FlashLogic.strength(elapsed, e.pulse.duration * 60.0 / e.bpm)
                 accent = e.pulse.accent
             }
         }
-        return VisualFrame(active.index, strength, accent)
+        return VisualFrame(active.index, strength, accent, active.practice)
     }
 
     private inline fun change(f: (MetronomeState) -> MetronomeState) {

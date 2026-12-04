@@ -11,21 +11,18 @@ import kotlin.math.min
  * each pulse lands on the exact frame where it is due. Pure Kotlin, no Android code,
  * so it can be unit-tested on the JVM.
  *
- * [render] is called from the audio thread. [bpm] and [pattern] may be set from any thread.
- * A tempo change takes effect at the next pulse. A pattern change takes effect at the next
- * pulse if only accents changed, otherwise at the start of the next beat, continuing from
- * the same beat of the new pattern, so the count never jumps mid-beat.
+ * [render] is called from the audio thread. [bpm], [pattern] and [sounds] may be set from
+ * any thread. A tempo change takes effect at the next pulse. A pattern change takes effect
+ * at the next pulse if only accents changed, otherwise at the start of the next beat,
+ * continuing from the same beat of the new pattern, so the count never jumps mid-beat.
+ *
+ * With a [practice] program (read at [reset]), the sequencer plays a count-in, then the
+ * phrase, repeating and stepping the tempo up toward the goal, and [bpm] is ignored.
  */
 class Sequencer(
     private val sampleRate: Int,
     sounds: SoundSet,
 ) {
-    /** Sounds for each accent level. Swap in a new set from any thread. */
-    @Volatile var sounds: SoundSet = sounds
-
-    /** A one-off sound to play as soon as possible (e.g. previewing a sound while running). */
-    @Volatile var pendingPreview: SoundSet.Voice? = null
-
     @Volatile var bpm: Double = 120.0
         set(value) {
             require(value > 0) { "bpm must be positive" }
@@ -33,6 +30,15 @@ class Sequencer(
         }
 
     @Volatile var pattern: Pattern = Pattern.simple(4)
+
+    /** Sounds for each accent level. Swap in a new set from any thread. */
+    @Volatile var sounds: SoundSet = sounds
+
+    /** A one-off sound to play as soon as possible (e.g. previewing a sound while running). */
+    @Volatile var pendingPreview: SoundSet.Voice? = null
+
+    /** Practice program to run from the next [reset], or null for normal looping. */
+    @Volatile var practice: PracticeProgram? = null
 
     /** Called on the audio thread for every pulse, including muted ones. Keep it cheap. */
     var onPulse: ((PulseEvent) -> Unit)? = null
@@ -42,9 +48,17 @@ class Sequencer(
     private var framePos = 0L          // absolute frame of the next sample render() writes
     private var nextPulseFrame = 0.0   // fractional, so rounding never accumulates
 
+    // Practice state
+    private var program: PracticeProgram? = null
+    private var practiceBpm = 0.0
+    private var run = 0                // 0-based run at the current tempo
+    private var measure = 0            // 0-based measure of the phrase
+    private var countsLeft = 0         // count-in clicks still to play before the phrase
+    private var goalReached = false
+
     private val voices = Array(MAX_VOICES) { Voice() }
 
-    /** Start over from the first pulse of the measure at frame 0. */
+    /** Start over from the first pulse of the measure (or the first count-in) at frame 0. */
     fun reset() {
         activePattern = pattern
         pulseIndex = 0
@@ -52,6 +66,15 @@ class Sequencer(
         nextPulseFrame = 0.0
         voices.forEach { it.data = null }
         pendingPreview = null
+
+        program = practice
+        program?.let {
+            practiceBpm = it.startBpm
+            run = 0
+            measure = 0
+            countsLeft = it.countInBeats
+            goalReached = false
+        }
     }
 
     fun render(out: FloatArray, frames: Int) {
@@ -74,16 +97,59 @@ class Sequencer(
         }
     }
 
+    private fun currentBpm(): Double = if (program != null) practiceBpm else bpm
+
+    private fun framesPerBeat(): Double = sampleRate * 60.0 / currentBpm()
+
     private fun triggerPulse(frame: Long) {
+        val prog = program
+        if (prog != null && countsLeft > 0) {
+            triggerCountIn(prog, frame)
+            return
+        }
+
         val pending = pattern
         if (pending !== activePattern) switchPattern(pending)
         val pulse = activePattern.pulses[pulseIndex]
         sounds.forAccent(pulse.accent)?.let(::startVoice)
-        onPulse?.invoke(PulseEvent(pulseIndex, pulse, frame))
+        onPulse?.invoke(PulseEvent(pulseIndex, pulse, frame, currentBpm(), prog?.let { position(countIn = 0) }))
 
         nextPulseFrame += pulse.duration * framesPerBeat()
         pulseIndex = (pulseIndex + 1) % activePattern.pulses.size
+        if (prog != null && pulseIndex == 0) endOfMeasure(prog)
     }
+
+    private fun triggerCountIn(prog: PracticeProgram, frame: Long) {
+        val count = prog.countInBeats - countsLeft + 1
+        sounds.countIn?.let(::startVoice)
+        val pulse = Pulse(1.0, Accent.NORMAL, isBeatStart = true, isMeasureStart = count == 1, isCountIn = true)
+        onPulse?.invoke(PulseEvent(-1, pulse, frame, practiceBpm, position(countIn = count)))
+        nextPulseFrame += framesPerBeat() // a count is one tempo beat
+        countsLeft--
+        if (countsLeft == 0) {
+            activePattern = pattern
+            pulseIndex = 0
+        }
+    }
+
+    private fun endOfMeasure(prog: PracticeProgram) {
+        if (++measure < prog.phraseMeasures) return
+        measure = 0
+        if (++run >= prog.runsPerTempo) {
+            run = 0
+            if (practiceBpm >= prog.goalBpm) goalReached = true
+            else practiceBpm = min(prog.goalBpm, practiceBpm + prog.stepBpm)
+        }
+        countsLeft = prog.countInBeats
+    }
+
+    private fun position(countIn: Int) = PracticePosition(
+        bpm = practiceBpm,
+        run = run + 1,
+        measure = if (countIn > 0) 0 else measure + 1,
+        countIn = countIn,
+        goalReached = goalReached,
+    )
 
     private fun switchPattern(next: Pattern) {
         val old = activePattern
@@ -110,8 +176,6 @@ class Sequencer(
         }
         return true
     }
-
-    private fun framesPerBeat(): Double = sampleRate * 60.0 / bpm
 
     private fun startVoice(sound: SoundSet.Voice) {
         // Reuse a free voice, or steal the one that has played longest.

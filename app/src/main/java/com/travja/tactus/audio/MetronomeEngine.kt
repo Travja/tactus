@@ -8,6 +8,7 @@ import android.media.AudioTimestamp
 import android.media.AudioTrack
 import android.os.Process
 import com.travja.tactus.sound.SampleCache
+import com.travja.tactus.sound.SoundLayer
 import com.travja.tactus.sound.SoundSet
 import com.travja.tactus.sound.SoundSettings
 
@@ -51,9 +52,14 @@ class MetronomeEngine(context: Context) {
         sequencer.sounds = SoundSet.build(settings, sampleRate, samples)
     }
 
-    /** Play one accent level's sound once, whether or not the metronome is running. */
-    fun preview(settings: SoundSettings, accent: Accent) {
-        val voice = SoundSet.build(settings, sampleRate, samples).forAccent(accent) ?: return
+    /** Practice program used from the next [start], or null for normal looping. */
+    var practice: PracticeProgram?
+        get() = sequencer.practice
+        set(value) { sequencer.practice = value }
+
+    /** Play one layer's sound once, whether or not the metronome is running. */
+    fun preview(settings: SoundSettings, layer: SoundLayer) {
+        val voice = SoundSet.build(settings, sampleRate, samples).forLayer(layer) ?: return
         if (running) {
             sequencer.pendingPreview = voice
             return
