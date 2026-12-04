@@ -55,3 +55,18 @@ object Notation {
     fun groupingLabel(groups: List<Int>): String =
         if (groups.all { it == 1 }) "${groups.size} beats" else groups.joinToString("+")
 }
+
+/** Traditional Italian tempo marking for a tempo. */
+fun tempoName(bpm: Int): String = when {
+    bpm < 25 -> "Larghissimo"
+    bpm < 45 -> "Grave"
+    bpm < 60 -> "Largo"
+    bpm < 66 -> "Larghetto"
+    bpm < 76 -> "Adagio"
+    bpm < 108 -> "Andante"
+    bpm < 120 -> "Moderato"
+    bpm < 156 -> "Allegro"
+    bpm < 176 -> "Vivace"
+    bpm < 200 -> "Presto"
+    else -> "Prestissimo"
+}

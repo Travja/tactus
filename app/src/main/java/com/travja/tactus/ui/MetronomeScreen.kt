@@ -1,83 +1,94 @@
 package com.travja.tactus.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedIconToggleButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.core.content.ContextCompat
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.material3.Surface
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.travja.tactus.TactusApp
-import com.travja.tactus.playback.MetronomeController
-import com.travja.tactus.playback.MetronomeState
 import com.travja.tactus.audio.Accent
-import com.travja.tactus.flash.FlashMode
+import com.travja.tactus.audio.PracticePosition
 import com.travja.tactus.flash.FlashSettings
 import com.travja.tactus.flash.TorchSettings
-import androidx.compose.material3.AlertDialog
+import com.travja.tactus.playback.MetronomeController
+import com.travja.tactus.playback.MetronomeState
+import com.travja.tactus.practice.PracticeSettings
 import com.travja.tactus.rhythm.Notation
 import com.travja.tactus.rhythm.Rhythm
 import com.travja.tactus.rhythm.Subdivision
 import com.travja.tactus.sound.LayerSound
 import com.travja.tactus.sound.SoundLayer
-import com.travja.tactus.audio.PracticePosition
-import com.travja.tactus.practice.PracticeSettings
-import androidx.compose.material3.Card
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.ui.graphics.vector.ImageVector
+import com.travja.tactus.ui.theme.Outfit
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 @Composable
@@ -108,17 +119,21 @@ fun MetronomeScreen(modifier: Modifier = Modifier) {
         vm.togglePlaying()
     }
 
-    // Read the audio clock once per display frame. The active pulse changes a few times a
-    // second (recomposes the grid); flash strength changes every frame (redraws only).
+    // Read the audio clock once per display frame. The active pulse and practice position
+    // change a few times a second (recompose); the rest changes every frame (redraw only).
     var activePulse by remember { mutableIntStateOf(-1) }
     val flashStrength = remember { mutableFloatStateOf(0f) }
     val flashAccent = remember { mutableStateOf<Accent?>(null) }
+    val measurePosition = remember { mutableFloatStateOf(-1f) }
+    val beatGlow = remember { mutableFloatStateOf(0f) }
     var practicePosition by remember { mutableStateOf<PracticePosition?>(null) }
     var celebrate by remember { mutableStateOf(false) }
     LaunchedEffect(state.playing) {
         if (!state.playing) {
             activePulse = -1
             flashStrength.floatValue = 0f
+            measurePosition.floatValue = -1f
+            beatGlow.floatValue = 0f
             practicePosition = null
             return@LaunchedEffect
         }
@@ -129,6 +144,8 @@ fun MetronomeScreen(modifier: Modifier = Modifier) {
                 activePulse = v.activePulse
                 flashStrength.floatValue = v.flashStrength
                 flashAccent.value = v.flashAccent
+                measurePosition.floatValue = v.measurePosition
+                beatGlow.floatValue = v.beatGlow
                 if (v.practice != practicePosition) practicePosition = v.practice
                 if (v.practice?.goalReached == true && !celebrated) {
                     celebrated = true
@@ -146,6 +163,8 @@ fun MetronomeScreen(modifier: Modifier = Modifier) {
         onCelebrationDone = { celebrate = false },
         flashStrength = { flashStrength.floatValue },
         flashAccent = { flashAccent.value },
+        measurePosition = { measurePosition.floatValue },
+        beatGlow = { beatGlow.floatValue },
         actions = MetronomeActions(
             setBpm = vm::setBpm,
             setTimeSignature = vm::setTimeSignature,
@@ -203,7 +222,7 @@ private sealed interface Sheet {
     data object Practice : Sheet
 }
 
-/** The metronome screen without a ViewModel, so it can be previewed and screenshot-tested. */
+/** The metronome screen without a controller, so it can be previewed and screenshot-tested. */
 @Composable
 fun MetronomeContent(
     state: MetronomeState,
@@ -212,6 +231,8 @@ fun MetronomeContent(
     modifier: Modifier = Modifier,
     flashStrength: () -> Float = { 0f },
     flashAccent: () -> Accent? = { null },
+    measurePosition: () -> Float = { -1f },
+    beatGlow: () -> Float = { 0f },
     practicePosition: PracticePosition? = null,
     celebrate: Boolean = false,
     onCelebrationDone: () -> Unit = {},
@@ -223,9 +244,8 @@ fun MetronomeContent(
 
     Box(modifier.fillMaxSize()) {
         Column(
-            modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceEvenly,
         ) {
             TopBar(
                 rhythm = rhythm,
@@ -237,30 +257,37 @@ fun MetronomeContent(
                 onSounds = { sheet = Sheet.Sounds(null) },
             )
 
+            // The dial takes whatever height is left, staying square.
+            Box(
+                Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                val shownBpm = if (state.practiceActive) {
+                    practicePosition?.bpm?.roundToInt() ?: state.practice.startBpm
+                } else state.bpm
+                TempoDial(
+                    bpm = shownBpm,
+                    rhythm = rhythm,
+                    activePulse = activePulse,
+                    measurePosition = measurePosition,
+                    glow = beatGlow,
+                    onBpmChange = if (state.practiceActive) null else actions.setBpm,
+                    modifier = Modifier.widthIn(max = 340.dp).aspectRatio(1f, matchHeightConstraintsFirst = true),
+                )
+            }
+            if (rhythm.canToggleTempoUnit && !state.practiceActive) {
+                TempoUnitToggle(rhythm, actions.setTempoPerUnit, Modifier.padding(bottom = 8.dp))
+            }
+
             PulseGrid(
                 rhythm = rhythm,
                 activePulse = activePulse,
                 onTapPulse = actions.cycleAccent,
-                onLongPressPulse = { i ->
-                    val accent = rhythm.effectiveAccents()[i]
-                    sheet = Sheet.Sounds(SoundLayer.of(accent))
-                },
+                onLongPressPulse = { i -> sheet = Sheet.Sounds(SoundLayer.of(rhythm.effectiveAccents()[i])) },
             )
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SubdivisionChips(rhythm, Modifier.weight(1f), actions.setSubdivision)
-                if (rhythm.accents != null) {
-                    TextButton(onClick = actions.resetAccents) {
-                        Icon(TactusIcons.Reset, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Text(" Reset")
-                    }
-                }
-            }
-
-            val shownBpm = if (state.practiceActive) {
-                practicePosition?.bpm?.roundToInt() ?: state.practice.startBpm
-            } else state.bpm
-            TempoDisplay(shownBpm, rhythm, actions.setTempoPerUnit, allowToggle = !state.practiceActive)
+            Spacer(Modifier.height(10.dp))
+            SubdivisionPills(rhythm, actions.setSubdivision, onReset = actions.resetAccents.takeIf { rhythm.accents != null })
+            Spacer(Modifier.height(14.dp))
 
             if (state.practiceActive) {
                 PracticeCard(
@@ -270,29 +297,16 @@ fun MetronomeContent(
                     onEdit = { sheet = Sheet.Practice },
                     onEnd = actions.endPractice,
                 )
-            } else Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StepButton("−5") { actions.setBpm(state.bpm - 5) }
-                    StepButton("−1") { actions.setBpm(state.bpm - 1) }
-                    TapButton(actions.tap)
-                    StepButton("+1") { actions.setBpm(state.bpm + 1) }
-                    StepButton("+5") { actions.setBpm(state.bpm + 5) }
-                }
-                Slider(
-                    value = state.bpm.toFloat(),
-                    onValueChange = { actions.setBpm(it.roundToInt()) },
-                    valueRange = MetronomeController.MIN_BPM.toFloat()..MetronomeController.MAX_BPM.toFloat(),
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                )
+                Spacer(Modifier.height(14.dp))
             }
 
-            FilledIconButton(onClick = actions.togglePlaying, modifier = Modifier.size(88.dp)) {
-                Icon(
-                    if (state.playing) TactusIcons.Stop else TactusIcons.Play,
-                    contentDescription = if (state.playing) "Stop" else "Play",
-                    modifier = Modifier.size(48.dp),
-                )
-            }
+            Transport(
+                playing = state.playing,
+                practice = state.practiceActive,
+                onToggle = actions.togglePlaying,
+                onStep = { actions.setBpm(state.bpm + it) },
+                onTap = actions.tap,
+            )
         }
 
         // Drawn over everything, edge to edge.
@@ -373,21 +387,44 @@ private fun TopBar(
     onSounds: () -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        OutlinedButton(onClick = onTimeSignature) {
-            Text(rhythm.timeSignatureLabel, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        TimeSignatureTile(rhythm, onTimeSignature)
+        Box(Modifier.weight(1f))
+        TopBarButton(TactusIcons.TrendingUp, "Practice", practiceOn, onPractice)
+        TopBarButton(TactusIcons.Flash, "Flash", flashOn, onFlash)
+        TopBarButton(TactusIcons.Volume, "Sounds", false, onSounds)
+    }
+}
+
+/** Time signature stacked like on a score, with the beat grouping beside it. */
+@Composable
+private fun TimeSignatureTile(rhythm: Rhythm, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                val style = androidx.compose.ui.text.TextStyle(
+                    fontFamily = Outfit, fontWeight = FontWeight.Bold, fontSize = 24.sp, lineHeight = 22.sp,
+                )
+                Text("${rhythm.numerator}", style = style)
+                Box(Modifier.width(22.dp).height(2.dp).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)))
+                Text("${rhythm.unit}", style = style)
+            }
             if (!rhythm.groups.all { it == 1 }) {
-                Text("  ${rhythm.groupingLabel}", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    rhythm.groupingLabel,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 10.dp),
+                )
             }
         }
-        Box(Modifier.weight(1f))
-        // Lit up when the feature is on; tap to open its settings either way.
-        TopBarButton(TactusIcons.TrendingUp, "Practice", practiceOn, onPractice)
-        TopBarButton(TactusIcons.Flash, "Screen flash", flashOn, onFlash)
-        TopBarButton(TactusIcons.Volume, "Sounds", false, onSounds)
     }
 }
 
@@ -398,10 +435,138 @@ private fun TopBarButton(icon: ImageVector, description: String, on: Boolean, on
         onCheckedChange = { onClick() },
         modifier = Modifier.size(48.dp),
         colors = IconButtonDefaults.outlinedIconToggleButtonColors(
-            checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-            checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
         ),
     ) { Icon(icon, contentDescription = description) }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SubdivisionPills(rhythm: Rhythm, onSelect: (Subdivision) -> Unit, onReset: (() -> Unit)?) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        rhythm.subdivisionOptions().forEach { s ->
+            val selected = rhythm.subdivision == s
+            Surface(
+                onClick = { onSelect(s) },
+                shape = CircleShape,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+            ) {
+                Text(
+                    rhythm.subdivisionLabel(s),
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                )
+            }
+        }
+        if (onReset != null) {
+            Surface(
+                onClick = onReset,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+            ) {
+                Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(TactusIcons.Reset, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Text(" Accents", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
+    }
+}
+
+/** −  [play]  +  with Tap beneath. Hold − or + to keep changing the tempo. */
+@Composable
+private fun Transport(
+    playing: Boolean,
+    practice: Boolean,
+    onToggle: () -> Unit,
+    onStep: (Int) -> Unit,
+    onTap: () -> Unit,
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+            RepeatIconButton(TactusIcons.Remove, "Slower", enabled = !practice) { onStep(-it) }
+            val primary = MaterialTheme.colorScheme.primary
+            FilledIconButton(
+                onClick = onToggle,
+                modifier = Modifier
+                    .size(84.dp)
+                    .shadow(if (playing) 24.dp else 12.dp, CircleShape, ambientColor = primary, spotColor = primary),
+            ) {
+                Icon(
+                    if (playing) TactusIcons.Stop else TactusIcons.Play,
+                    contentDescription = if (playing) "Stop" else "Play",
+                    modifier = Modifier.size(44.dp),
+                )
+            }
+            RepeatIconButton(TactusIcons.Add, "Faster", enabled = !practice) { onStep(it) }
+        }
+        Spacer(Modifier.height(12.dp))
+        if (!practice) TapButton(onTap) else Spacer(Modifier.height(40.dp))
+    }
+}
+
+/**
+ * Icon button that steps once on tap, and repeats while held: by 1, then by 5 after a
+ * second. [onStep] receives the step size.
+ */
+@Composable
+private fun RepeatIconButton(icon: ImageVector, description: String, enabled: Boolean, onStep: (Int) -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val step by rememberUpdatedState(onStep)
+    val repeated = remember { booleanArrayOf(false) }
+    LaunchedEffect(pressed) {
+        if (!pressed) return@LaunchedEffect
+        repeated[0] = false
+        delay(400)
+        var n = 0
+        while (true) {
+            repeated[0] = true
+            step(if (n++ < 10) 1 else 5)
+            delay(if (n < 10) 90L else 160L)
+        }
+    }
+    FilledTonalIconButton(
+        onClick = { if (!repeated[0]) step(1) },
+        enabled = enabled,
+        interactionSource = interaction,
+        modifier = Modifier.size(56.dp),
+        colors = IconButtonDefaults.filledTonalIconButtonColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+    ) { Icon(icon, contentDescription = description) }
+}
+
+/** Tap along to set the tempo. Fires on touch-down for accurate timing. */
+@Composable
+private fun TapButton(onTap: () -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier
+            .width(160.dp)
+            .height(40.dp)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown()
+                    onTap()
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+            },
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text("TAP TEMPO", style = MaterialTheme.typography.labelLarge, letterSpacing = 2.sp)
+        }
+    }
 }
 
 @Composable
@@ -412,10 +577,17 @@ private fun PracticeCard(
     onEdit: () -> Unit,
     onEnd: () -> Unit,
 ) {
-    Card(Modifier.fillMaxWidth()) {
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+    ) {
         Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(TactusIcons.TrendingUp, contentDescription = null, modifier = Modifier.size(20.dp))
+                Icon(
+                    TactusIcons.TrendingUp, contentDescription = null, modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
                 Text(
                     "  Practice  ${settings.startBpm} → ${settings.goalBpm}",
                     style = MaterialTheme.typography.titleMedium,
@@ -429,7 +601,9 @@ private fun PracticeCard(
             val progress = if (span <= 0) 1f else ((bpm - settings.startBpm) / span).toFloat().coerceIn(0f, 1f)
             LinearProgressIndicator(
                 progress = { progress },
-                modifier = Modifier.fillMaxWidth().padding(end = 12.dp, top = 4.dp, bottom = 10.dp),
+                modifier = Modifier.fillMaxWidth().padding(end = 12.dp, top = 4.dp, bottom = 10.dp).height(6.dp).clip(CircleShape),
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                drawStopIndicator = {},
             )
             val status = when {
                 !playing || position == null -> "Press play to start at ${settings.startBpm}"
@@ -440,28 +614,12 @@ private fun PracticeCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(status, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                 if (position?.goalReached == true) {
-                    Text("Goal reached ✓", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.padding(end = 12.dp))
+                    Text(
+                        "Goal reached ✓", style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.padding(end = 12.dp),
+                    )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun TempoDisplay(bpm: Int, rhythm: Rhythm, onTempoPerUnit: (Boolean) -> Unit, allowToggle: Boolean = true) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(
-                "${rhythm.tempoNoteLabel} = ",
-                fontSize = 32.sp,
-                modifier = Modifier.padding(bottom = 14.dp),
-            )
-            Text(bpm.toString(), fontSize = 88.sp, fontWeight = FontWeight.Bold)
-        }
-        Text("BPM", style = MaterialTheme.typography.titleMedium)
-        if (rhythm.canToggleTempoUnit && allowToggle) {
-            TempoUnitToggle(rhythm, onTempoPerUnit, Modifier.padding(top = 8.dp))
         }
     }
 }
@@ -483,57 +641,5 @@ private fun TempoUnitToggle(rhythm: Rhythm, onChange: (Boolean) -> Unit, modifie
             shape = SegmentedButtonDefaults.itemShape(1, 2),
             icon = {},
         ) { Text("Count $unitNote") }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SubdivisionChips(
-    rhythm: Rhythm,
-    modifier: Modifier,
-    onSelect: (Subdivision) -> Unit,
-) {
-    FlowRow(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-    ) {
-        rhythm.subdivisionOptions().forEach { s ->
-            FilterChip(
-                selected = rhythm.subdivision == s,
-                onClick = { onSelect(s) },
-                label = { Text(rhythm.subdivisionLabel(s)) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun StepButton(label: String, onClick: () -> Unit) {
-    FilledTonalButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 14.dp)) {
-        Text(label, fontSize = 18.sp)
-    }
-}
-
-/** Tap along to set the tempo. Fires on touch-down for accurate timing. */
-@Composable
-private fun TapButton(onTap: () -> Unit) {
-    val haptics = LocalHapticFeedback.current
-    Surface(
-        shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.secondary,
-        contentColor = MaterialTheme.colorScheme.onSecondary,
-        modifier = Modifier
-            .height(40.dp)
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    awaitFirstDown()
-                    onTap()
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                }
-            },
-    ) {
-        Box(Modifier.fillMaxHeight().padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
-            Text("Tap", fontSize = 18.sp, fontWeight = FontWeight.Medium)
-        }
     }
 }

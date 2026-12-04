@@ -21,6 +21,7 @@ enum class FlashStyle(val label: String) {
  * @param brightness 0..1 opacity of the flash at its peak.
  * @param offsetMs visual timing offset; positive shows visuals later, negative earlier.
  *   Applies to both the flash and the pulse grid highlight.
+ * @param lengthMs how long each flash lasts (shortened automatically at fast tempos).
  */
 @Serializable
 data class FlashSettings(
@@ -28,15 +29,21 @@ data class FlashSettings(
     val style: FlashStyle = FlashStyle.FULL,
     val brightness: Float = 0.7f,
     val offsetMs: Int = 0,
+    val lengthMs: Int = 200,
 ) {
     companion object {
         const val MAX_OFFSET_MS = 200
+        const val MIN_LENGTH_MS = 60
+        const val MAX_LENGTH_MS = 500
     }
 }
 
 object FlashLogic {
-    /** Longest a flash lasts; shorter when pulses are fast so flashes stay distinct. */
-    const val MAX_FLASH_SECONDS = 0.09
+    /** A flash never lasts more than this share of its pulse, so consecutive flashes stay distinct. */
+    const val MAX_SHARE_OF_PULSE = 0.7
+
+    /** Share of the flash spent at full brightness before it fades. */
+    private const val HOLD = 0.4
 
     fun matches(mode: FlashMode, pulse: Pulse): Boolean = pulse.accent != Accent.MUTE && when {
         mode == FlashMode.OFF -> false
@@ -49,10 +56,16 @@ object FlashLogic {
         }
     }
 
-    /** Flash strength 0..1, [elapsed] seconds after a pulse lasting [pulseSeconds] began. */
-    fun strength(elapsed: Double, pulseSeconds: Double): Float {
-        val length = min(MAX_FLASH_SECONDS, 0.5 * pulseSeconds)
+    /**
+     * Flash strength 0..1, [elapsed] seconds after a pulse lasting [pulseSeconds] began, for a
+     * flash of [lengthSeconds]. Holds at full brightness, then eases out.
+     */
+    fun strength(elapsed: Double, pulseSeconds: Double, lengthSeconds: Double): Float {
+        val length = min(lengthSeconds, MAX_SHARE_OF_PULSE * pulseSeconds)
         if (elapsed < 0 || elapsed >= length) return 0f
-        return (1 - elapsed / length).toFloat()
+        val hold = HOLD * length
+        if (elapsed < hold) return 1f
+        val x = 1 - (elapsed - hold) / (length - hold)
+        return (x * x).toFloat()
     }
 }

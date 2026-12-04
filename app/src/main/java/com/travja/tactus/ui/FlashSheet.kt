@@ -86,6 +86,14 @@ fun FlashContent(
             enabled = on,
         ) { onChange(settings.copy(brightness = it)) }
 
+        LabeledSlider(
+            label = "Length",
+            value = settings.lengthMs.toFloat(),
+            range = FlashSettings.MIN_LENGTH_MS.toFloat()..FlashSettings.MAX_LENGTH_MS.toFloat(),
+            valueText = "${settings.lengthMs} ms",
+            enabled = on,
+        ) { onChange(settings.copy(lengthMs = (it / 10).roundToInt() * 10)) }
+
         OffsetSlider(
             ms = settings.offsetMs,
             max = FlashSettings.MAX_OFFSET_MS,

@@ -1,8 +1,7 @@
 package com.travja.tactus.ui
 
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.darkColorScheme
+import com.travja.tactus.ui.theme.TactusTheme
 import androidx.compose.runtime.Composable
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.travja.tactus.audio.Accent
@@ -42,12 +41,15 @@ class MetronomeScreenshotTest {
         flash: Float = 0f,
         flashAccent: Accent? = null,
         practice: PracticePosition? = null,
+        measure: Float = -1f,
+        dark: Boolean = true,
     ) {
         captureRoboImage("build/outputs/roborazzi/$name.png") {
-            Themed {
+            Themed(dark) {
                 MetronomeContent(
                     state, active, MetronomeActions(),
                     flashStrength = { flash }, flashAccent = { flashAccent },
+                    measurePosition = { measure }, beatGlow = { if (active >= 0) 0.6f else 0f },
                     practicePosition = practice,
                 )
             }
@@ -55,11 +57,16 @@ class MetronomeScreenshotTest {
     }
 
     @Composable
-    private fun Themed(content: @Composable () -> Unit) {
-        MaterialTheme(colorScheme = darkColorScheme()) { Surface(content = content) }
+    private fun Themed(dark: Boolean = true, content: @Composable () -> Unit) {
+        TactusTheme(darkTheme = dark) { Surface(content = content) }
     }
 
-    @Test fun fourFourQuarters() = snap("4-4_quarters", MetronomeState(rhythm = Rhythm.of(4, 4)), active = 2)
+    @Test fun fourFourQuarters() = snap("4-4_quarters", MetronomeState(rhythm = Rhythm.of(4, 4)), active = 2, measure = 0.56f)
+
+    @Test fun fourFourLight() = snap(
+        "4-4_light", MetronomeState(rhythm = Rhythm.of(4, 4).withSubdivision(Subdivision.PerBeat(2))),
+        active = 0, measure = 0.04f, dark = false,
+    )
 
     @Test fun fourFourTriplets() = snap(
         "4-4_triplets",

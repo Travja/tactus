@@ -76,6 +76,10 @@ data class VisualFrame(
     val flashStrength: Float = 0f,
     val flashAccent: Accent? = null,
     val practice: PracticePosition? = null,
+    /** How far through the measure playback is (0..1), or -1 when unknown (stopped, count-in). */
+    val measurePosition: Float = -1f,
+    /** 0..1, swelling at each beat and fading quickly. */
+    val beatGlow: Float = 0f,
 ) {
     companion object {
         val IDLE = VisualFrame()
@@ -104,6 +108,8 @@ class MetronomeController(context: Context) {
     val state: StateFlow<MetronomeState> = _state.asStateFlow()
 
     private var appliedRhythm: Rhythm? = null
+    private var pulseStarts = DoubleArray(0)  // start of each pulse in tempo beats
+    private var measureLength = 1.0
     private var appliedSounds: SoundSettings? = null
 
     init {
@@ -249,11 +255,20 @@ class MetronomeController(context: Context) {
         if (s.flash.mode != FlashMode.OFF) {
             engine.pulseAt(frame) { FlashLogic.matches(s.flash.mode, it) }?.let { e ->
                 val elapsed = (frame - e.frame).toDouble() / engine.sampleRate
-                strength = FlashLogic.strength(elapsed, e.pulse.duration * 60.0 / e.bpm)
+                strength = FlashLogic.strength(elapsed, e.pulse.duration * 60.0 / e.bpm, s.flash.lengthMs / 1000.0)
                 accent = e.pulse.accent
             }
         }
-        return VisualFrame(active.index, strength, accent, active.practice)
+        val pulseSeconds = active.pulse.duration * 60.0 / active.bpm
+        val progress = ((frame - active.frame).toDouble() / engine.sampleRate / pulseSeconds).coerceIn(0.0, 1.0)
+        val measurePos = if (active.index in pulseStarts.indices) {
+            ((pulseStarts[active.index] + progress * active.pulse.duration) / measureLength).toFloat()
+        } else -1f
+        val glow = engine.pulseAt(frame) { it.isBeatStart }?.let { b ->
+            val t = 1 - (frame - b.frame).toDouble() / engine.sampleRate / GLOW_SECONDS
+            if (t > 0) (t * t).toFloat() else 0f
+        } ?: 0f
+        return VisualFrame(active.index, strength, accent, active.practice, measurePos, glow)
     }
 
     private inline fun change(f: (MetronomeState) -> MetronomeState) {
@@ -264,8 +279,12 @@ class MetronomeController(context: Context) {
     private fun apply(s: MetronomeState) {
         engine.bpm = s.bpm.toDouble()
         if (s.rhythm != appliedRhythm) {
-            engine.pattern = Pattern(s.rhythm.pulses())
+            val pulses = s.rhythm.pulses()
+            engine.pattern = Pattern(pulses)
             appliedRhythm = s.rhythm
+            var t = 0.0
+            pulseStarts = DoubleArray(pulses.size) { i -> t.also { t += pulses[i].duration } }
+            measureLength = t
         }
         torch.settings = s.torch
         if (engine.isRunning && s.torch.mode != FlashMode.OFF) torch.start() // no-op if already running
@@ -281,5 +300,7 @@ class MetronomeController(context: Context) {
 
         /** Rough time from a frame being drawn to it being visible on screen. */
         const val DISPLAY_LATENCY_MS = 20
+
+        private const val GLOW_SECONDS = 0.35
     }
 }

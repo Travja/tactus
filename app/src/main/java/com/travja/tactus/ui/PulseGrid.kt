@@ -48,8 +48,8 @@ fun PulseGrid(
     // Shrink bars as pulses increase so a typical measure fits on one or two even rows.
     val barWidth = when {
         accents.size > 16 -> 9.dp
-        accents.size > 10 -> 14.dp
-        else -> 20.dp
+        accents.size > 10 -> 13.dp
+        else -> 18.dp
     }
     val barGap = if (accents.size > 16) 3.dp else 4.dp
 
@@ -65,12 +65,13 @@ fun PulseGrid(
             index += count
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(
-                        if (beat == activeBeat) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent
+                        if (beat == activeBeat) MaterialTheme.colorScheme.surfaceContainerHighest
+                        else MaterialTheme.colorScheme.surfaceContainerLow
                     )
-                    .padding(6.dp)
-                    .height(72.dp),
+                    .padding(horizontal = 8.dp, vertical = 8.dp)
+                    .height(56.dp),
                 horizontalArrangement = Arrangement.spacedBy(barGap),
                 verticalAlignment = Alignment.Bottom,
             ) {
@@ -101,19 +102,20 @@ private fun PulseBar(
 ) {
     val scheme = MaterialTheme.colorScheme
     val base = if (accent == Accent.STRONG) scheme.tertiary else scheme.primary
-    val color = base.copy(alpha = if (active) 1f else 0.45f)
+    // Amber fades to brown when translucent, so accents stay more opaque than other bars.
+    val color = base.copy(alpha = if (active) 1f else if (accent == Accent.STRONG) 0.7f else 0.4f)
     val fraction = when (accent) {
         Accent.STRONG -> 1f
-        Accent.NORMAL -> 0.66f
-        Accent.SOFT -> 0.36f
-        Accent.MUTE -> 0.12f
+        Accent.NORMAL -> 0.68f
+        Accent.SOFT -> 0.4f
+        Accent.MUTE -> 0.16f
     }
     // The tap target is the full height, not just the visible bar.
     Box(
         modifier = Modifier.width(width).fillMaxHeight().combinedClickable(onClick = onClick, onLongClick = onLongClick),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        val shape = RoundedCornerShape(4.dp)
+        val shape = RoundedCornerShape(50)
         val bar = Modifier.fillMaxWidth().fillMaxHeight(fraction).clip(shape)
         if (accent == Accent.MUTE) {
             Box(bar.border(1.5.dp, color, shape))
