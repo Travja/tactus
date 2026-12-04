@@ -3,6 +3,8 @@ package com.travja.tactus.settings
 import android.content.Context
 import com.travja.tactus.flash.FlashSettings
 import com.travja.tactus.flash.TorchSettings
+import com.travja.tactus.library.Library
+import com.travja.tactus.library.SetlistPosition
 import com.travja.tactus.practice.PracticeSettings
 import com.travja.tactus.rhythm.Rhythm
 import com.travja.tactus.sound.SoundSettings
@@ -19,6 +21,9 @@ data class SavedSettings(
     val flashWarningAccepted: Boolean = false,
     val practice: PracticeSettings = PracticeSettings(),
     val torch: TorchSettings = TorchSettings(),
+    val library: Library = Library(),
+    val loadedPresetId: String? = null,
+    val setlistPosition: SetlistPosition? = null,
 )
 
 object SettingsCodec {

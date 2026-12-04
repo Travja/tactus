@@ -185,6 +185,23 @@ fun MetronomeScreen(modifier: Modifier = Modifier) {
             setPractice = vm::setPractice,
             startPractice = vm::startPractice,
             endPractice = { celebrate = false; vm.endPractice() },
+            library = LibraryActions(
+                savePresetAs = vm::savePresetAs,
+                updatePreset = vm::updatePreset,
+                renamePreset = vm::renamePreset,
+                deletePreset = vm::deletePreset,
+                loadPreset = vm::loadPreset,
+                createSetlist = vm::createSetlist,
+                renameSetlist = vm::renameSetlist,
+                deleteSetlist = vm::deleteSetlist,
+                addToSetlist = vm::addToSetlist,
+                removeFromSetlist = vm::removeFromSetlist,
+                moveInSetlist = vm::moveInSetlist,
+                startSetlist = vm::startSetlist,
+                nextSong = vm::nextSong,
+                previousSong = vm::previousSong,
+                endSetlist = vm::endSetlist,
+            ),
         ),
         modifier = modifier,
         torchAvailable = vm.torchAvailable,
@@ -213,6 +230,7 @@ data class MetronomeActions(
     val setPractice: (PracticeSettings) -> Unit = {},
     val startPractice: () -> Unit = {},
     val endPractice: () -> Unit = {},
+    val library: LibraryActions = LibraryActions(),
 )
 
 private sealed interface Sheet {
@@ -220,6 +238,7 @@ private sealed interface Sheet {
     data class Sounds(val focus: SoundLayer?) : Sheet
     data object Flash : Sheet
     data object Practice : Sheet
+    data object Library : Sheet
 }
 
 /** The metronome screen without a controller, so it can be previewed and screenshot-tested. */
@@ -255,6 +274,13 @@ fun MetronomeContent(
                 onPractice = { sheet = Sheet.Practice },
                 onFlash = { sheet = Sheet.Flash },
                 onSounds = { sheet = Sheet.Sounds(null) },
+                onLibrary = { sheet = Sheet.Library },
+            )
+            LibraryStrip(
+                state = state,
+                actions = actions.library,
+                onOpen = { sheet = Sheet.Library },
+                modifier = Modifier.padding(top = 10.dp),
             )
 
             // The dial takes whatever height is left, staying square.
@@ -360,6 +386,7 @@ fun MetronomeContent(
             },
             onDismiss = { sheet = null },
         )
+        Sheet.Library -> LibrarySheet(state = state, actions = actions.library, onDismiss = { sheet = null })
         null -> {}
     }
 
@@ -385,6 +412,7 @@ private fun TopBar(
     onPractice: () -> Unit,
     onFlash: () -> Unit,
     onSounds: () -> Unit,
+    onLibrary: () -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -393,6 +421,7 @@ private fun TopBar(
     ) {
         TimeSignatureTile(rhythm, onTimeSignature)
         Box(Modifier.weight(1f))
+        TopBarButton(TactusIcons.Library, "Presets and setlists", false, onLibrary)
         TopBarButton(TactusIcons.TrendingUp, "Practice", practiceOn, onPractice)
         TopBarButton(TactusIcons.Flash, "Flash", flashOn, onFlash)
         TopBarButton(TactusIcons.Volume, "Sounds", false, onSounds)

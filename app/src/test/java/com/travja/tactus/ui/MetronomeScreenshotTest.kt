@@ -19,6 +19,10 @@ import com.travja.tactus.sound.LayerSound
 import com.travja.tactus.sound.Pitch
 import com.travja.tactus.sound.SoundSettings
 import com.travja.tactus.sound.SoundType
+import com.travja.tactus.library.Library
+import com.travja.tactus.library.Preset
+import com.travja.tactus.library.Setlist
+import com.travja.tactus.library.SetlistPosition
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -178,4 +182,53 @@ class MetronomeScreenshotTest {
             }
         }
     }
+
+    private val sampleLibrary: Library = run {
+        fun p(id: String, name: String, bpm: Int, rhythm: Rhythm) =
+            Preset(id, name, bpm, rhythm, SoundSettings(), PracticeSettings())
+        Library(
+            presets = listOf(
+                p("a", "Amazing Grace", 76, Rhythm.of(3, 4)),
+                p("b", "Danny Boy", 66, Rhythm.of(4, 4).withSubdivision(Subdivision.PerBeat(2))),
+                p("c", "Irish Jig", 112, Rhythm.of(6, 8).withSubdivision(Subdivision.PerBeat(3))),
+                p("d", "Take Five", 172, Rhythm.of(5, 4)),
+                p("e", "Scales warm-up", 92, Rhythm.of(4, 4).withSubdivision(Subdivision.PerBeat(4))),
+            ),
+            setlists = listOf(
+                Setlist("s1", "Sunday service", listOf("a", "b", "c")),
+                Setlist("s2", "Recital", listOf("d", "e")),
+                Setlist("s3", "Ideas", emptyList()),
+            ),
+        )
+    }
+
+    private fun stateWith(presetId: String, edited: Boolean = false, setlist: SetlistPosition? = null): MetronomeState {
+        val p = sampleLibrary.preset(presetId)!!
+        return MetronomeState(
+            bpm = if (edited) p.bpm + 4 else p.bpm, rhythm = p.rhythm, library = sampleLibrary,
+            loadedPresetId = presetId, setlistPosition = setlist,
+        )
+    }
+
+    private fun library(name: String, state: MetronomeState, tab: Int = 0, setlistId: String? = null) {
+        captureRoboImage("build/outputs/roborazzi/$name.png") {
+            Themed { LibraryContent(state, LibraryActions(), onDone = {}, initialTab = tab, initialSetlistId = setlistId) }
+        }
+    }
+
+    @Test fun libraryPresets() = library("library-presets", stateWith("c", edited = true))
+
+    @Test fun libraryEmpty() = library("library-empty", MetronomeState())
+
+    @Test fun librarySetlists() = library(
+        "library-setlists", stateWith("b", setlist = SetlistPosition("s1", 1)), tab = 1,
+    )
+
+    @Test fun setlistDetail() = library(
+        "setlist-detail", stateWith("b", setlist = SetlistPosition("s1", 1)), setlistId = "s1",
+    )
+
+    @Test fun mainWithSetlist() = snap("main-setlist", stateWith("b", setlist = SetlistPosition("s1", 1)), active = 1)
+
+    @Test fun mainWithEditedPreset() = snap("main-preset-edited", stateWith("d", edited = true), active = 0)
 }

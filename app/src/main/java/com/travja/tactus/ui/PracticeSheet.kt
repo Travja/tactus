@@ -103,7 +103,7 @@ fun PracticeContent(
     }
 }
 
-private fun plural(n: Int, word: String) = "$n $word${if (n == 1) "" else "s"}"
+internal fun plural(n: Int, word: String) = "$n $word${if (n == 1) "" else "s"}"
 
 private fun formatMinutes(m: Double): String = when {
     m < 1 -> "${(m * 60).roundToInt()} s"

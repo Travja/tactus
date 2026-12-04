@@ -13,6 +13,13 @@ import com.travja.tactus.flash.TorchDriver
 import com.travja.tactus.flash.TorchSettings
 import com.travja.tactus.audio.PracticePosition
 import com.travja.tactus.practice.PracticeSettings
+import com.travja.tactus.library.Library
+import com.travja.tactus.library.Preset
+import com.travja.tactus.library.Setlist
+import com.travja.tactus.library.SetlistPosition
+import com.travja.tactus.library.withSongAdded
+import com.travja.tactus.library.withSongMoved
+import com.travja.tactus.library.withSongRemoved
 import com.travja.tactus.rhythm.Groupings
 import com.travja.tactus.rhythm.Rhythm
 import com.travja.tactus.rhythm.Subdivision
@@ -55,17 +62,32 @@ data class MetronomeState(
     val practice: PracticeSettings = PracticeSettings(),
     /** Practice mode is on: play runs the practice routine instead of a steady tempo. */
     val practiceActive: Boolean = false,
+    val library: Library = Library(),
+    /** The preset last loaded or saved, if any. */
+    val loadedPresetId: String? = null,
+    /** The setlist being played through, if any. */
+    val setlistPosition: SetlistPosition? = null,
     val playing: Boolean = false,
 ) {
+    val loadedPreset: Preset? get() = library.preset(loadedPresetId)
+
+    /** True when the loaded preset no longer matches the current settings. */
+    val presetEdited: Boolean get() = loadedPreset?.matches(bpm, rhythm, sounds, practice) == false
+
+    val activeSetlist: Setlist? get() = library.setlist(setlistPosition?.setlistId)
+
     val anyFlashOn: Boolean get() = flash.mode != FlashMode.OFF || torch.mode != FlashMode.OFF
     val warningPending: Boolean get() = pendingFlashMode != null || pendingTorchMode != null
 
-    fun toSaved() = SavedSettings(bpm, rhythm, sounds, flash, flashWarningAccepted, practice, torch)
+    fun toSaved() = SavedSettings(
+        bpm, rhythm, sounds, flash, flashWarningAccepted, practice, torch, library, loadedPresetId, setlistPosition,
+    )
 
     companion object {
         fun from(s: SavedSettings) = MetronomeState(
             s.bpm, s.rhythm, s.sounds, s.flash, s.flashWarningAccepted,
-            torch = s.torch, practice = s.practice,
+            torch = s.torch, practice = s.practice, library = s.library,
+            loadedPresetId = s.loadedPresetId, setlistPosition = s.setlistPosition,
         )
     }
 }
@@ -212,6 +234,92 @@ class MetronomeController(context: Context) {
     fun declineFlashWarning() = _state.update { it.copy(pendingFlashMode = null, pendingTorchMode = null) }
 
     fun clearMessage() = _state.update { it.copy(message = null) }
+
+    // ---- Presets ----
+
+    /** Save the current settings as a new preset, and mark it loaded. */
+    fun savePresetAs(name: String) = _state.update {
+        val p = Preset(Library.newId(), name.trim().ifEmpty { "Untitled" }, it.bpm, it.rhythm, it.sounds, it.practice)
+        it.copy(library = it.library.addPreset(p), loadedPresetId = p.id)
+    }
+
+    /** Overwrite a preset with the current settings. */
+    fun updatePreset(id: String) = _state.update {
+        val p = it.library.preset(id) ?: return@update it
+        it.copy(
+            library = it.library.updatePreset(p.copy(bpm = it.bpm, rhythm = it.rhythm, sounds = it.sounds, practice = it.practice)),
+            loadedPresetId = id,
+        )
+    }
+
+    fun renamePreset(id: String, name: String) = _state.update {
+        val p = it.library.preset(id) ?: return@update it
+        it.copy(library = it.library.updatePreset(p.copy(name = name.trim().ifEmpty { p.name })))
+    }
+
+    fun deletePreset(id: String) = _state.update {
+        it.copy(
+            library = it.library.deletePreset(id),
+            loadedPresetId = it.loadedPresetId.takeIf { l -> l != id },
+        ).withValidSetlistPosition()
+    }
+
+    /** Load a preset's settings. While playing, they take effect at the next beat. */
+    fun loadPreset(id: String) = change {
+        val p = it.library.preset(id) ?: return@change it
+        it.copy(bpm = p.bpm, rhythm = p.rhythm.normalized(), sounds = p.sounds, practice = p.practice, loadedPresetId = p.id)
+    }
+
+    // ---- Setlists ----
+
+    fun createSetlist(name: String): String {
+        val s = Setlist(Library.newId(), name.trim().ifEmpty { "Setlist" })
+        _state.update { it.copy(library = it.library.addSetlist(s)) }
+        return s.id
+    }
+
+    fun renameSetlist(id: String, name: String) = editSetlist(id) { it.copy(name = name.trim().ifEmpty { it.name }) }
+
+    fun deleteSetlist(id: String) = _state.update {
+        it.copy(library = it.library.deleteSetlist(id)).withValidSetlistPosition()
+    }
+
+    fun addToSetlist(id: String, presetId: String) = editSetlist(id) { it.withSongAdded(presetId) }
+
+    fun removeFromSetlist(id: String, index: Int) = editSetlist(id) { it.withSongRemoved(index) }
+
+    fun moveInSetlist(id: String, from: Int, to: Int) = editSetlist(id) { it.withSongMoved(from, to) }
+
+    private fun editSetlist(id: String, f: (Setlist) -> Setlist) = _state.update {
+        it.copy(library = it.library.updateSetlist(id, f)).withValidSetlistPosition()
+    }
+
+    /** Start playing through a setlist from song [index]. */
+    fun startSetlist(id: String, index: Int = 0) {
+        val s = _state.value.library.setlist(id) ?: return
+        if (index !in s.presetIds.indices) return
+        _state.update { it.copy(setlistPosition = SetlistPosition(id, index)) }
+        loadPreset(s.presetIds[index])
+    }
+
+    fun nextSong() = stepSetlist(1)
+
+    fun previousSong() = stepSetlist(-1)
+
+    private fun stepSetlist(delta: Int) {
+        val pos = _state.value.setlistPosition ?: return
+        startSetlist(pos.setlistId, pos.index + delta)
+    }
+
+    fun endSetlist() = _state.update { it.copy(setlistPosition = null) }
+
+    /** Keep the setlist position pointing at a real song after edits; end it if the setlist is gone or empty. */
+    private fun MetronomeState.withValidSetlistPosition(): MetronomeState {
+        val pos = setlistPosition ?: return this
+        val s = library.setlist(pos.setlistId)
+        if (s == null || s.presetIds.isEmpty()) return copy(setlistPosition = null)
+        return copy(setlistPosition = pos.copy(index = pos.index.coerceIn(0, s.presetIds.lastIndex)))
+    }
 
     fun togglePlaying() = if (engine.isRunning) stop() else start()
 
