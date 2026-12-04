@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -13,12 +15,33 @@ android {
         applicationId = "com.travja.tactus"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
+    }
+
+    // Every build is signed with the one Tactus key when keystore.properties is present
+    // (it's kept out of git), so new APKs install over old ones and keep saved data.
+    // Without it, builds fall back to the machine's throwaway debug key.
+    val keystoreFile = rootProject.file("keystore.properties")
+    val tactusSigning = if (keystoreFile.exists()) {
+        val props = Properties().apply { keystoreFile.inputStream().use(::load) }
+        signingConfigs.create("tactus") {
+            storeFile = rootProject.file(props.getProperty("storeFile"))
+            storePassword = props.getProperty("storePassword")
+            keyAlias = props.getProperty("keyAlias")
+            keyPassword = props.getProperty("keyPassword")
+        }
+    } else {
+        logger.warn("keystore.properties not found: signing with the debug key. These APKs won't update an installed Tactus.")
+        null
     }
 
     buildTypes {
+        debug {
+            tactusSigning?.let { signingConfig = it }
+        }
         release {
+            signingConfig = tactusSigning ?: signingConfigs.getByName("debug")
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

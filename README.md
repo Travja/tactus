@@ -23,10 +23,23 @@ A sample-accurate Android metronome.
 Requires JDK 17+ and the Android SDK (platform 35).
 
 ```sh
-./gradlew assembleDebug
+./gradlew assembleRelease
 ```
 
-The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
+The APK is written to `app/build/outputs/apk/release/app-release.apk`.
+
+### Signing
+
+Android only installs an update over an app signed with the same key. To keep
+updates installable (and saved presets intact), every build is signed with one
+Tactus key when two files sit in the project root:
+
+- `tactus.jks`: the keystore
+- `keystore.properties`: `storeFile`, `storePassword`, `keyAlias`, `keyPassword`
+
+Both are git-ignored and must never be committed. Without them the build still
+works, but it's signed with that machine's throwaway debug key, and the APK won't
+install over an existing Tactus.
 
 ## Tests
 
