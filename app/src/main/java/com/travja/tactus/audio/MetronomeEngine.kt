@@ -26,9 +26,12 @@ class MetronomeEngine(context: Context) {
         audioManager.getProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)?.toIntOrNull() ?: 256
 
     private val samples = SampleCache(sampleRate)
-    private val sequencer = Sequencer(sampleRate, SoundSet.build(SoundSettings(), sampleRate, samples))
+    // Decide pulses 0.2 s early so the camera flash can be fired ahead of its lag.
+    private val sequencer = Sequencer(
+        sampleRate, SoundSet.build(SoundSettings(), sampleRate, samples), lookaheadFrames = sampleRate / 5,
+    )
     private var previewTrack: AudioTrack? = null
-    private val history = PulseHistory(capacity = 64)
+    private val history = PulseHistory(capacity = 128)
 
     private var track: AudioTrack? = null
     private var thread: Thread? = null
@@ -169,6 +172,27 @@ class MetronomeEngine(context: Context) {
         }
     }
 
+    private val torchTimestamp = AudioTimestamp()
+
+    /**
+     * When [frame] will come out of the speaker, in System.nanoTime terms, or null if not
+     * playing. Safe to call from one thread other than the UI thread (the torch thread).
+     */
+    fun nanosAtFrame(frame: Long): Long? {
+        val t = track ?: return null
+        if (!running) return null
+        return if (t.getTimestamp(torchTimestamp)) {
+            torchTimestamp.nanoTime + (frame - torchTimestamp.framePosition) * 1_000_000_000L / sampleRate
+        } else {
+            val playing = (framesWritten - bufferFrames).coerceAtLeast(0)
+            System.nanoTime() + (frame - playing) * 1_000_000_000L / sampleRate
+        }
+    }
+
+    /** The earliest decided pulse matching [filter] after [frame]. */
+    fun nextPulseAfter(frame: Long, filter: (Pulse) -> Boolean): PulseEvent? =
+        if (running) history.firstAfter(frame, filter) else null
+
     /** The latest pulse matching [filter] that started at or before [frame]. */
     fun pulseAt(frame: Long, filter: (Pulse) -> Boolean = { true }): PulseEvent? =
         if (running) history.latestAtOrBefore(frame, filter) else null
@@ -184,6 +208,9 @@ internal class PulseHistory(private val capacity: Int) {
     }
 
     @Synchronized fun clear() = events.clear()
+
+    @Synchronized fun firstAfter(frame: Long, filter: (Pulse) -> Boolean): PulseEvent? =
+        events.firstOrNull { it.frame > frame && filter(it.pulse) }
 
     @Synchronized fun latestAtOrBefore(frame: Long, filter: (Pulse) -> Boolean = { true }): PulseEvent? =
         events.lastOrNull { it.frame <= frame && filter(it.pulse) }

@@ -18,10 +18,15 @@ import kotlin.math.min
  *
  * With a [practice] program (read at [reset]), the sequencer plays a count-in, then the
  * phrase, repeating and stepping the tempo up toward the goal, and [bpm] is ignored.
+ *
+ * Pulses are decided [lookaheadFrames] before they play (and reported to [onPulse] then),
+ * so things that react slowly, like the camera flash, can be started early. Changes to
+ * tempo or pattern therefore apply up to that much later.
  */
 class Sequencer(
     private val sampleRate: Int,
     sounds: SoundSet,
+    private val lookaheadFrames: Int = 0,
 ) {
     @Volatile var bpm: Double = 120.0
         set(value) {
@@ -58,6 +63,12 @@ class Sequencer(
 
     private val voices = Array(MAX_VOICES) { Voice() }
 
+    // Decided-but-not-yet-played sounds, in frame order (ring buffer, no allocation).
+    private val queuedFrames = LongArray(QUEUE_SIZE)
+    private val queuedVoices = arrayOfNulls<SoundSet.Voice>(QUEUE_SIZE)
+    private var queueHead = 0
+    private var queueSize = 0
+
     /** Start over from the first pulse of the measure (or the first count-in) at frame 0. */
     fun reset() {
         activePattern = pattern
@@ -66,6 +77,9 @@ class Sequencer(
         nextPulseFrame = 0.0
         voices.forEach { it.data = null }
         pendingPreview = null
+        queueHead = 0
+        queueSize = 0
+        queuedVoices.fill(null)
 
         program = practice
         program?.let {
@@ -82,19 +96,38 @@ class Sequencer(
             pendingPreview = null
             startVoice(it)
         }
-        var i = 0
-        while (i < frames) {
+        // Decide every pulse due before the end of this block plus the lookahead.
+        val horizon = framePos + frames + lookaheadFrames
+        while (true) {
             // Tolerate floating-point error from summing fractional frames.
             val pulseAt = ceil(nextPulseFrame - EPSILON).toLong()
-            if (pulseAt <= framePos) {
-                triggerPulse(framePos)
+            if (pulseAt >= horizon || queueSize == QUEUE_SIZE) break
+            triggerPulse(pulseAt)
+        }
+        // Render, starting each decided sound on its exact frame.
+        var i = 0
+        while (i < frames) {
+            val next = if (queueSize > 0) queuedFrames[queueHead] else Long.MAX_VALUE
+            if (next <= framePos) {
+                queuedVoices[queueHead]?.let(::startVoice)
+                queuedVoices[queueHead] = null
+                queueHead = (queueHead + 1) % QUEUE_SIZE
+                queueSize--
                 continue
             }
-            val end = min(frames.toLong(), i + (pulseAt - framePos)).toInt()
+            val end = min(frames.toLong(), i + (next - framePos)).toInt()
             mix(out, i, end)
             framePos += end - i
             i = end
         }
+    }
+
+    private fun enqueue(frame: Long, voice: SoundSet.Voice?) {
+        if (voice == null) return
+        val idx = (queueHead + queueSize) % QUEUE_SIZE
+        queuedFrames[idx] = frame
+        queuedVoices[idx] = voice
+        queueSize++
     }
 
     private fun currentBpm(): Double = if (program != null) practiceBpm else bpm
@@ -111,7 +144,7 @@ class Sequencer(
         val pending = pattern
         if (pending !== activePattern) switchPattern(pending)
         val pulse = activePattern.pulses[pulseIndex]
-        sounds.forAccent(pulse.accent)?.let(::startVoice)
+        enqueue(frame, sounds.forAccent(pulse.accent))
         onPulse?.invoke(PulseEvent(pulseIndex, pulse, frame, currentBpm(), prog?.let { position(countIn = 0) }))
 
         nextPulseFrame += pulse.duration * framesPerBeat()
@@ -121,7 +154,7 @@ class Sequencer(
 
     private fun triggerCountIn(prog: PracticeProgram, frame: Long) {
         val count = prog.countInBeats - countsLeft + 1
-        sounds.countIn?.let(::startVoice)
+        enqueue(frame, sounds.countIn)
         val pulse = Pulse(1.0, Accent.NORMAL, isBeatStart = true, isMeasureStart = count == 1, isCountIn = true)
         onPulse?.invoke(PulseEvent(-1, pulse, frame, practiceBpm, position(countIn = count)))
         nextPulseFrame += framesPerBeat() // a count is one tempo beat
@@ -208,5 +241,6 @@ class Sequencer(
     private companion object {
         const val MAX_VOICES = 8
         const val EPSILON = 1e-6
+        const val QUEUE_SIZE = 256
     }
 }

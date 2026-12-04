@@ -114,3 +114,40 @@ class SequencerPatternSwitchTest {
         assertEquals(listOf(0, 1, 2, 3, 2, 3), events.map { it.index })
     }
 }
+
+class SequencerLookaheadTest {
+    private val rate = 48_000
+
+    private fun render(lookahead: Int, sub: Int): Pair<FloatArray, List<PulseEvent>> {
+        val pattern = Pattern(List(4 * sub) { i ->
+            Pulse(1.0 / sub, if (i == 0) Accent.STRONG else Accent.SOFT, i % sub == 0, i == 0, beatIndex = i / sub)
+        })
+        val seq = Sequencer(rate, SoundSet.build(SoundSettings(), rate), lookaheadFrames = lookahead)
+        seq.bpm = 133.0
+        seq.pattern = pattern
+        val events = mutableListOf<PulseEvent>()
+        seq.onPulse = { events += it }
+        seq.reset()
+        val out = FloatArray(rate * 5)
+        val chunk = 192
+        var done = 0
+        while (done < out.size) {
+            val buf = FloatArray(chunk)
+            val n = minOf(chunk, out.size - done)
+            seq.render(buf, n)
+            System.arraycopy(buf, 0, out, done, n)
+            done += n
+        }
+        return out to events
+    }
+
+    @Test fun `lookahead changes when pulses are reported, not what you hear`() {
+        val (plain, plainEvents) = render(lookahead = 0, sub = 4)
+        val (ahead, aheadEvents) = render(lookahead = 9_600, sub = 4)
+        assertTrue(plain.contentEquals(ahead))
+        // The lookahead version has reported pulses up to 0.2 s past the end.
+        assertEquals(plainEvents, aheadEvents.take(plainEvents.size))
+        assertTrue(aheadEvents.size > plainEvents.size)
+        assertTrue(aheadEvents.last().frame < rate * 5 + 9_600)
+    }
+}

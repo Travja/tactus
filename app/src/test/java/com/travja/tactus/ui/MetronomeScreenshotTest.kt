@@ -13,6 +13,7 @@ import com.travja.tactus.practice.PracticeSettings
 import com.travja.tactus.sound.SoundLayer
 import com.travja.tactus.flash.FlashSettings
 import com.travja.tactus.flash.FlashStyle
+import com.travja.tactus.flash.TorchSettings
 import com.travja.tactus.rhythm.Rhythm
 import com.travja.tactus.rhythm.Subdivision
 import com.travja.tactus.sound.LayerSound
@@ -113,7 +114,13 @@ class MetronomeScreenshotTest {
 
     @Test fun flashSheet() {
         captureRoboImage("build/outputs/roborazzi/flash.png") {
-            Themed { FlashContent(FlashSettings(mode = FlashMode.BEAT, offsetMs = 35), {}) }
+            Themed {
+                FlashContent(
+                    FlashSettings(mode = FlashMode.BEAT, offsetMs = 35), {},
+                    torch = TorchSettings(mode = FlashMode.MEASURE, strength = 0.6f, offsetMs = -20),
+                    torchAvailable = true, torchCanDim = true,
+                )
+            }
         }
     }
 

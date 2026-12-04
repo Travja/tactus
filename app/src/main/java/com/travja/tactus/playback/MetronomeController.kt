@@ -9,6 +9,8 @@ import com.travja.tactus.audio.Pattern
 import com.travja.tactus.flash.FlashLogic
 import com.travja.tactus.flash.FlashMode
 import com.travja.tactus.flash.FlashSettings
+import com.travja.tactus.flash.TorchDriver
+import com.travja.tactus.flash.TorchSettings
 import com.travja.tactus.audio.PracticePosition
 import com.travja.tactus.practice.PracticeSettings
 import com.travja.tactus.rhythm.Groupings
@@ -34,6 +36,7 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 data class MetronomeState(
@@ -44,16 +47,26 @@ data class MetronomeState(
     val flashWarningAccepted: Boolean = false,
     /** A flash mode waiting for the user to accept the photosensitivity warning. */
     val pendingFlashMode: FlashMode? = null,
+    val torch: TorchSettings = TorchSettings(),
+    /** A camera flash mode waiting for the photosensitivity warning. */
+    val pendingTorchMode: FlashMode? = null,
+    /** A problem to tell the user about, e.g. the camera flash being unavailable. */
+    val message: String? = null,
     val practice: PracticeSettings = PracticeSettings(),
     /** Practice mode is on: play runs the practice routine instead of a steady tempo. */
     val practiceActive: Boolean = false,
     val playing: Boolean = false,
 ) {
-    fun toSaved() = SavedSettings(bpm, rhythm, sounds, flash, flashWarningAccepted, practice)
+    val anyFlashOn: Boolean get() = flash.mode != FlashMode.OFF || torch.mode != FlashMode.OFF
+    val warningPending: Boolean get() = pendingFlashMode != null || pendingTorchMode != null
+
+    fun toSaved() = SavedSettings(bpm, rhythm, sounds, flash, flashWarningAccepted, practice, torch)
 
     companion object {
-        fun from(s: SavedSettings) =
-            MetronomeState(s.bpm, s.rhythm, s.sounds, s.flash, s.flashWarningAccepted, practice = s.practice)
+        fun from(s: SavedSettings) = MetronomeState(
+            s.bpm, s.rhythm, s.sounds, s.flash, s.flashWarningAccepted,
+            torch = s.torch, practice = s.practice,
+        )
     }
 }
 
@@ -81,6 +94,11 @@ class MetronomeController(context: Context) {
     private val store = SettingsStore(app)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val tapTempo = TapTempo()
+    private val torch = TorchDriver(app, engine)
+
+    /** Whether this phone has a camera flash, and whether it can be dimmed. */
+    val torchAvailable: Boolean get() = torch.available
+    val torchCanDim: Boolean get() = torch.canDim
 
     private val _state = MutableStateFlow(MetronomeState.from(store.load()))
     val state: StateFlow<MetronomeState> = _state.asStateFlow()
@@ -89,6 +107,9 @@ class MetronomeController(context: Context) {
     private var appliedSounds: SoundSettings? = null
 
     init {
+        torch.onError = { msg ->
+            scope.launch { _state.update { it.copy(message = msg, torch = it.torch.copy(mode = FlashMode.OFF)) } }
+        }
         apply(_state.value)
         // Save shortly after changes settle (slider drags produce many changes).
         _state.map { it.toSaved() }.distinctUntilChanged().drop(1).debounce(400)
@@ -163,15 +184,28 @@ class MetronomeController(context: Context) {
         }
     }
 
-    fun acceptFlashWarning() = _state.update {
+    fun setTorch(t: TorchSettings) {
+        val s = _state.value
+        if (t.mode != FlashMode.OFF && t.mode != s.torch.mode && !s.flashWarningAccepted) {
+            _state.update { it.copy(pendingTorchMode = t.mode, torch = t.copy(mode = it.torch.mode)) }
+        } else {
+            change { it.copy(torch = t) }
+        }
+    }
+
+    fun acceptFlashWarning() = change {
         it.copy(
             flashWarningAccepted = true,
             flash = it.flash.copy(mode = it.pendingFlashMode ?: it.flash.mode),
+            torch = it.torch.copy(mode = it.pendingTorchMode ?: it.torch.mode),
             pendingFlashMode = null,
+            pendingTorchMode = null,
         )
     }
 
-    fun declineFlashWarning() = _state.update { it.copy(pendingFlashMode = null) }
+    fun declineFlashWarning() = _state.update { it.copy(pendingFlashMode = null, pendingTorchMode = null) }
+
+    fun clearMessage() = _state.update { it.copy(message = null) }
 
     fun togglePlaying() = if (engine.isRunning) stop() else start()
 
@@ -180,12 +214,14 @@ class MetronomeController(context: Context) {
         val s = _state.value
         engine.practice = if (s.practiceActive) s.practice.toProgram() else null
         engine.start()
+        torch.start()
         _state.update { it.copy(playing = true) }
         ContextCompat.startForegroundService(app, Intent(app, PlaybackService::class.java))
     }
 
     fun stop() {
         if (!engine.isRunning) return
+        torch.stop()
         engine.stop()
         _state.update { it.copy(playing = false) }
         app.stopService(Intent(app, PlaybackService::class.java))
@@ -231,6 +267,8 @@ class MetronomeController(context: Context) {
             engine.pattern = Pattern(s.rhythm.pulses())
             appliedRhythm = s.rhythm
         }
+        torch.settings = s.torch
+        if (engine.isRunning && s.torch.mode != FlashMode.OFF) torch.start() // no-op if already running
         if (s.sounds != appliedSounds) {
             engine.setSounds(s.sounds)
             appliedSounds = s.sounds

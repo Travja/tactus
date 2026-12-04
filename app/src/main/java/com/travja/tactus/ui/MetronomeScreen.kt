@@ -65,6 +65,8 @@ import com.travja.tactus.playback.MetronomeState
 import com.travja.tactus.audio.Accent
 import com.travja.tactus.flash.FlashMode
 import com.travja.tactus.flash.FlashSettings
+import com.travja.tactus.flash.TorchSettings
+import androidx.compose.material3.AlertDialog
 import com.travja.tactus.rhythm.Notation
 import com.travja.tactus.rhythm.Rhythm
 import com.travja.tactus.rhythm.Subdivision
@@ -159,11 +161,15 @@ fun MetronomeScreen(modifier: Modifier = Modifier) {
             setFlash = vm::setFlash,
             acceptFlashWarning = vm::acceptFlashWarning,
             declineFlashWarning = vm::declineFlashWarning,
+            setTorch = vm::setTorch,
+            clearMessage = vm::clearMessage,
             setPractice = vm::setPractice,
             startPractice = vm::startPractice,
             endPractice = { celebrate = false; vm.endPractice() },
         ),
         modifier = modifier,
+        torchAvailable = vm.torchAvailable,
+        torchCanDim = vm.torchCanDim,
     )
 }
 
@@ -183,6 +189,8 @@ data class MetronomeActions(
     val setFlash: (FlashSettings) -> Unit = {},
     val acceptFlashWarning: () -> Unit = {},
     val declineFlashWarning: () -> Unit = {},
+    val setTorch: (TorchSettings) -> Unit = {},
+    val clearMessage: () -> Unit = {},
     val setPractice: (PracticeSettings) -> Unit = {},
     val startPractice: () -> Unit = {},
     val endPractice: () -> Unit = {},
@@ -207,6 +215,8 @@ fun MetronomeContent(
     practicePosition: PracticePosition? = null,
     celebrate: Boolean = false,
     onCelebrationDone: () -> Unit = {},
+    torchAvailable: Boolean = false,
+    torchCanDim: Boolean = false,
 ) {
     val rhythm = state.rhythm
     var sheet by remember { mutableStateOf<Sheet?>(null) }
@@ -219,7 +229,7 @@ fun MetronomeContent(
         ) {
             TopBar(
                 rhythm = rhythm,
-                flashOn = state.flash.mode != FlashMode.OFF,
+                flashOn = state.anyFlashOn,
                 practiceOn = state.practiceActive,
                 onTimeSignature = { sheet = Sheet.TimeSignature },
                 onPractice = { sheet = Sheet.Practice },
@@ -316,7 +326,15 @@ fun MetronomeContent(
             onDismiss = { sheet = null },
             focus = s.focus,
         )
-        Sheet.Flash -> FlashSheet(state.flash, actions.setFlash, onDismiss = { sheet = null })
+        Sheet.Flash -> FlashSheet(
+            settings = state.flash,
+            onChange = actions.setFlash,
+            torch = state.torch,
+            torchAvailable = torchAvailable,
+            torchCanDim = torchCanDim,
+            onTorchChange = actions.setTorch,
+            onDismiss = { sheet = null },
+        )
         Sheet.Practice -> PracticeSheet(
             settings = state.practice,
             rhythm = rhythm,
@@ -331,8 +349,16 @@ fun MetronomeContent(
         null -> {}
     }
 
-    if (state.pendingFlashMode != null) {
+    if (state.warningPending) {
         FlashWarningDialog(onAccept = actions.acceptFlashWarning, onDecline = actions.declineFlashWarning)
+    }
+
+    state.message?.let { msg ->
+        AlertDialog(
+            onDismissRequest = actions.clearMessage,
+            text = { Text(msg) },
+            confirmButton = { TextButton(onClick = actions.clearMessage) { Text("OK") } },
+        )
     }
 }
 

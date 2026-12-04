@@ -26,23 +26,40 @@ import androidx.compose.ui.unit.dp
 import com.travja.tactus.flash.FlashMode
 import com.travja.tactus.flash.FlashSettings
 import com.travja.tactus.flash.FlashStyle
+import com.travja.tactus.flash.TorchSettings
+import androidx.compose.material3.HorizontalDivider
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FlashSheet(settings: FlashSettings, onChange: (FlashSettings) -> Unit, onDismiss: () -> Unit) {
+fun FlashSheet(
+    settings: FlashSettings,
+    onChange: (FlashSettings) -> Unit,
+    torch: TorchSettings,
+    torchAvailable: Boolean,
+    torchCanDim: Boolean,
+    onTorchChange: (TorchSettings) -> Unit,
+    onDismiss: () -> Unit,
+) {
     // A transparent scrim keeps the screen behind visible, so you can watch the flash while calibrating.
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         scrimColor = androidx.compose.ui.graphics.Color.Transparent,
     ) {
-        FlashContent(settings, onChange)
+        FlashContent(settings, onChange, torch, torchAvailable, torchCanDim, onTorchChange)
     }
 }
 
 @Composable
-fun FlashContent(settings: FlashSettings, onChange: (FlashSettings) -> Unit) {
+fun FlashContent(
+    settings: FlashSettings,
+    onChange: (FlashSettings) -> Unit,
+    torch: TorchSettings = TorchSettings(),
+    torchAvailable: Boolean = false,
+    torchCanDim: Boolean = false,
+    onTorchChange: (TorchSettings) -> Unit = {},
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -51,13 +68,12 @@ fun FlashContent(settings: FlashSettings, onChange: (FlashSettings) -> Unit) {
             .padding(bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Screen flash", style = MaterialTheme.typography.titleLarge)
+        Text("Flash", style = MaterialTheme.typography.titleLarge)
 
-        Text("Flash on", style = MaterialTheme.typography.titleMedium)
+        Text("Screen", style = MaterialTheme.typography.titleMedium)
         Segmented(FlashMode.entries, settings.mode, { it.label }) { onChange(settings.copy(mode = it)) }
 
         val on = settings.mode != FlashMode.OFF
-        Text("Style", style = MaterialTheme.typography.titleMedium)
         Segmented(FlashStyle.entries, settings.style, { it.label }, enabled = on) {
             onChange(settings.copy(style = it))
         }
@@ -70,33 +86,64 @@ fun FlashContent(settings: FlashSettings, onChange: (FlashSettings) -> Unit) {
             enabled = on,
         ) { onChange(settings.copy(brightness = it)) }
 
-        Text("Timing", style = MaterialTheme.typography.titleMedium)
-        Text(
-            "Start the metronome and slide until the flash and the beat highlight line up with " +
+        OffsetSlider(
+            ms = settings.offsetMs,
+            max = FlashSettings.MAX_OFFSET_MS,
+            help = "Start the metronome and slide until the flash and the beat highlight line up with " +
                 "the click. Bluetooth headphones usually need it later.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        val ms = settings.offsetMs
-        LabeledSlider(
-            label = "Offset",
-            value = ms.toFloat(),
-            range = -FlashSettings.MAX_OFFSET_MS.toFloat()..FlashSettings.MAX_OFFSET_MS.toFloat(),
-            valueText = when {
-                ms > 0 -> "+$ms ms"
-                else -> "$ms ms"
-            },
-        ) { onChange(settings.copy(offsetMs = (it / 5).roundToInt() * 5)) }
-        Row(Modifier.fillMaxWidth()) {
-            Text("← Earlier", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-            TextButton(onClick = { onChange(settings.copy(offsetMs = 0)) }, enabled = ms != 0) { Text("Reset") }
+        ) { onChange(settings.copy(offsetMs = it)) }
+
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+
+        Text("Camera flash", style = MaterialTheme.typography.titleMedium)
+        if (!torchAvailable) {
             Text(
-                "Later →",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.weight(1f),
-                textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                "This device has no camera flash.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        } else {
+            Segmented(TorchSettings.MODES, torch.mode, { it.label }) { onTorchChange(torch.copy(mode = it)) }
+            val torchOn = torch.mode != FlashMode.OFF
+            if (torchCanDim) {
+                LabeledSlider(
+                    label = "Brightness",
+                    value = torch.strength,
+                    range = 0.1f..1f,
+                    valueText = "${(torch.strength * 100).roundToInt()}%",
+                    enabled = torchOn,
+                ) { onTorchChange(torch.copy(strength = it)) }
+            }
+            OffsetSlider(
+                ms = torch.offsetMs,
+                max = TorchSettings.MAX_OFFSET_MS,
+                enabled = torchOn,
+                help = "The flash LED takes a moment to light, and phones differ, so it has its own " +
+                    "timing. Point it at a wall to compare with the click.",
+            ) { onTorchChange(torch.copy(offsetMs = it)) }
         }
+    }
+}
+
+@Composable
+private fun OffsetSlider(ms: Int, max: Int, help: String, enabled: Boolean = true, onChange: (Int) -> Unit) {
+    Text(help, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    LabeledSlider(
+        label = "Timing",
+        value = ms.toFloat(),
+        range = -max.toFloat()..max.toFloat(),
+        valueText = if (ms > 0) "+$ms ms" else "$ms ms",
+        enabled = enabled,
+    ) { onChange((it / 5).roundToInt() * 5) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("← Earlier", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+        TextButton(onClick = { onChange(0) }, enabled = enabled && ms != 0) { Text("Reset") }
+        Text(
+            "Later →",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.weight(1f),
+            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+        )
     }
 }
 
@@ -149,10 +196,11 @@ fun FlashWarningDialog(onAccept: () -> Unit, onDecline: () -> Unit) {
         title = { Text("Flashing lights") },
         text = {
             Text(
-                "Screen flash makes the screen blink in time with the beat, up to several times per " +
-                    "second. Rapidly flashing light can trigger seizures in people with photosensitive " +
-                    "epilepsy and cause discomfort for others.\n\nDon't use it if you or anyone who can " +
-                    "see the screen may be affected. The Border style and lower brightness are gentler."
+                "Flash makes the screen or the camera light blink in time with the beat, up to several " +
+                    "times per second. Rapidly flashing light can trigger seizures in people with " +
+                    "photosensitive epilepsy and cause discomfort for others.\n\nDon't use it if you or " +
+                    "anyone who can see it may be affected. The Border style and lower brightness are gentler, " +
+                    "and never point the camera flash at someone's eyes."
             )
         },
         confirmButton = { TextButton(onClick = onAccept) { Text("Turn on flash") } },
