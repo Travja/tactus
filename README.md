@@ -16,6 +16,9 @@ A sample-accurate Android metronome.
   timing calibration
 - Practice mode: step the tempo from a start to a goal, a set number of runs per tempo, with a
   count-in before every run — and confetti when you reach the goal
+- Presets (tempo, rhythm, sounds, practice settings) and setlists you step through with ◀ ▶
+- Back up the library to a file, or share it or a single setlist with another phone
+  (`.tactus.json` files open straight into Tactus)
 - Background playback with a notification, keeps the screen awake, remembers your settings
 
 ## Building

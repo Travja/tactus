@@ -20,6 +20,7 @@ import com.travja.tactus.sound.Pitch
 import com.travja.tactus.sound.SoundSettings
 import com.travja.tactus.sound.SoundType
 import com.travja.tactus.library.Library
+import com.travja.tactus.library.LibraryFile
 import com.travja.tactus.library.Preset
 import com.travja.tactus.library.Setlist
 import com.travja.tactus.library.SetlistPosition
@@ -231,4 +232,15 @@ class MetronomeScreenshotTest {
     @Test fun mainWithSetlist() = snap("main-setlist", stateWith("b", setlist = SetlistPosition("s1", 1)), active = 1)
 
     @Test fun mainWithEditedPreset() = snap("main-preset-edited", stateWith("d", edited = true), active = 0)
+
+    @Test fun importDialog() {
+        val incoming = LibraryFile(
+            name = "Sunday service",
+            presets = listOf(sampleLibrary.presets[0].copy(bpm = 80), sampleLibrary.presets[1].copy(id = "new1", name = "Be Thou My Vision")),
+            setlists = listOf(Setlist("new-s", "Sunday service", listOf("a", "new1"))),
+        )
+        captureRoboImage("build/outputs/roborazzi/import-dialog.png") {
+            Themed { ImportDialog(incoming, sampleLibrary, onConfirm = {}, onDismiss = {}) }
+        }
+    }
 }

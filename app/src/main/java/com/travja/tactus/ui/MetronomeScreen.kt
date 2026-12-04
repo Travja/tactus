@@ -55,6 +55,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -88,7 +89,13 @@ import com.travja.tactus.rhythm.Subdivision
 import com.travja.tactus.sound.LayerSound
 import com.travja.tactus.sound.SoundLayer
 import com.travja.tactus.ui.theme.Outfit
+import com.travja.tactus.library.ImportException
+import com.travja.tactus.library.LibraryFile
+import com.travja.tactus.library.LibraryTransfer
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 @Composable
@@ -117,6 +124,33 @@ fun MetronomeScreen(modifier: Modifier = Modifier) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         vm.togglePlaying()
+    }
+
+    // Library files: share sheet, save to a file, open a file.
+    val scope = rememberCoroutineScope()
+    var pendingBackup by remember { mutableStateOf<LibraryFile?>(null) }
+    val share = { setlistId: String? ->
+        runCatching { LibraryTransfer.share(context, vm.exportFile(setlistId)) }
+            .onFailure { vm.showMessage("Couldn't share: ${it.message}") }
+        Unit
+    }
+    val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(LibraryFile.MIME)) { uri ->
+        val file = pendingBackup ?: return@rememberLauncherForActivityResult
+        pendingBackup = null
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { LibraryTransfer.write(context, uri, file) } }
+                .onSuccess { vm.showMessage("Backed up ${file.contents}.") }
+                .onFailure { vm.showMessage("Couldn't save the backup.") }
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { LibraryTransfer.read(context, uri) } }
+                .onSuccess(vm::receiveImport)
+                .onFailure { vm.showMessage((it as? ImportException)?.message ?: "Couldn't read that file.") }
+        }
     }
 
     // Read the audio clock once per display frame. The active pulse and practice position
@@ -201,6 +235,15 @@ fun MetronomeScreen(modifier: Modifier = Modifier) {
                 nextSong = vm::nextSong,
                 previousSong = vm::previousSong,
                 endSetlist = vm::endSetlist,
+                shareLibrary = { share(null) },
+                shareSetlist = { share(it) },
+                backUp = {
+                    pendingBackup = vm.exportFile()
+                    backupLauncher.launch(LibraryFile.fileName(pendingBackup!!.name))
+                },
+                importFile = { importLauncher.launch(arrayOf("*/*")) },
+                confirmImport = vm::confirmImport,
+                cancelImport = vm::cancelImport,
             ),
         ),
         modifier = modifier,
@@ -388,6 +431,10 @@ fun MetronomeContent(
         )
         Sheet.Library -> LibrarySheet(state = state, actions = actions.library, onDismiss = { sheet = null })
         null -> {}
+    }
+
+    state.pendingImport?.let { file ->
+        ImportDialog(file, state.library, onConfirm = actions.library.confirmImport, onDismiss = actions.library.cancelImport)
     }
 
     if (state.warningPending) {

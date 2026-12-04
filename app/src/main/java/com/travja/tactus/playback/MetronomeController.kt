@@ -14,6 +14,8 @@ import com.travja.tactus.flash.TorchSettings
 import com.travja.tactus.audio.PracticePosition
 import com.travja.tactus.practice.PracticeSettings
 import com.travja.tactus.library.Library
+import com.travja.tactus.library.LibraryFile
+import com.travja.tactus.library.merge
 import com.travja.tactus.library.Preset
 import com.travja.tactus.library.Setlist
 import com.travja.tactus.library.SetlistPosition
@@ -67,6 +69,8 @@ data class MetronomeState(
     val loadedPresetId: String? = null,
     /** The setlist being played through, if any. */
     val setlistPosition: SetlistPosition? = null,
+    /** A file waiting for the user to choose merge or replace. Not saved. */
+    val pendingImport: LibraryFile? = null,
     val playing: Boolean = false,
 ) {
     val loadedPreset: Preset? get() = library.preset(loadedPresetId)
@@ -320,6 +324,38 @@ class MetronomeController(context: Context) {
         if (s == null || s.presetIds.isEmpty()) return copy(setlistPosition = null)
         return copy(setlistPosition = pos.copy(index = pos.index.coerceIn(0, s.presetIds.lastIndex)))
     }
+
+    // ---- Backup and sharing ----
+
+    /** The whole library, or one setlist with the presets it uses. */
+    fun exportFile(setlistId: String? = null): LibraryFile {
+        val lib = _state.value.library
+        val setlist = lib.setlist(setlistId)
+        return if (setlist != null) LibraryFile.of(lib, setlist) else LibraryFile.of(lib, LibraryFile.backupName())
+    }
+
+    /** A file was opened or shared to the app: check it, then ask merge or replace. */
+    fun receiveImport(text: String) {
+        LibraryFile.decode(text)
+            .onSuccess { f -> _state.update { it.copy(pendingImport = f) } }
+            .onFailure { e -> _state.update { it.copy(message = e.message) } }
+    }
+
+    fun showMessage(message: String) = _state.update { it.copy(message = message) }
+
+    /** Merge the pending file into the library, or replace the library with it. */
+    fun confirmImport(replace: Boolean) = _state.update {
+        val f = it.pendingImport ?: return@update it
+        val library = if (replace) f.library else it.library.merge(f.library)
+        it.copy(
+            library = library,
+            pendingImport = null,
+            loadedPresetId = it.loadedPresetId.takeIf { id -> library.preset(id) != null },
+            message = "Imported ${f.contents}.",
+        ).withValidSetlistPosition()
+    }
+
+    fun cancelImport() = _state.update { it.copy(pendingImport = null) }
 
     fun togglePlaying() = if (engine.isRunning) stop() else start()
 

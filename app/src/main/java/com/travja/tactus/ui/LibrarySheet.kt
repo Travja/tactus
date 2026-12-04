@@ -51,7 +51,10 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.travja.tactus.library.Library
+import com.travja.tactus.library.LibraryFile
 import com.travja.tactus.library.Preset
+import com.travja.tactus.library.previewImport
 import com.travja.tactus.library.Setlist
 import com.travja.tactus.playback.MetronomeState
 
@@ -72,6 +75,12 @@ data class LibraryActions(
     val nextSong: () -> Unit = {},
     val previousSong: () -> Unit = {},
     val endSetlist: () -> Unit = {},
+    val shareLibrary: () -> Unit = {},
+    val shareSetlist: (String) -> Unit = {},
+    val backUp: () -> Unit = {},
+    val importFile: () -> Unit = {},
+    val confirmImport: (replace: Boolean) -> Unit = {},
+    val cancelImport: () -> Unit = {},
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -117,11 +126,22 @@ fun LibraryContent(
                 actions = actions,
                 onBack = { openSetlistId = null },
                 onRename = { dialog = LibraryDialog.RenameSetlist(openSetlist) },
+                onShare = { actions.shareSetlist(openSetlist.id) },
                 onDelete = { dialog = LibraryDialog.DeleteSetlist(openSetlist) },
                 onDone = onDone,
             )
         } else {
-            Text("Library", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp))
+            Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Library", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                val hasAnything = state.library.presets.isNotEmpty()
+                OverflowMenu(
+                    listOfNotNull(
+                        ("Share library…" to actions.shareLibrary).takeIf { hasAnything },
+                        ("Back up to a file…" to actions.backUp).takeIf { hasAnything },
+                        "Import from a file…" to actions.importFile,
+                    ),
+                )
+            }
             PrimaryTabRow(selectedTabIndex = tab, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
                 Tab(tab == 0, onClick = { tab = 0 }, text = { Text("Presets") })
                 Tab(tab == 1, onClick = { tab = 1 }, text = { Text("Setlists") })
@@ -227,7 +247,11 @@ private fun PresetsTab(
         Text("Save current settings as a preset")
     }
     if (state.library.presets.isEmpty()) {
-        EmptyState("No presets yet", "Set up a song's tempo, time signature and sounds, then save it here to load it in one tap.")
+        EmptyState(
+            "No presets yet",
+            "Set up a song's tempo, time signature and sounds, then save it here to load it in one tap. " +
+                "Got a file from someone? Import it from the ⋮ menu.",
+        )
     }
     state.library.presets.forEach { p ->
         LibraryRow(
@@ -284,6 +308,7 @@ private fun SetlistDetail(
     actions: LibraryActions,
     onBack: () -> Unit,
     onRename: () -> Unit,
+    onShare: () -> Unit,
     onDelete: () -> Unit,
     onDone: () -> Unit,
 ) {
@@ -294,7 +319,13 @@ private fun SetlistDetail(
             setlist.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f),
             maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
-        OverflowMenu(listOf("Rename" to onRename, "Delete setlist" to onDelete))
+        OverflowMenu(
+            listOfNotNull(
+                ("Share setlist…" to onShare).takeIf { setlist.presetIds.isNotEmpty() },
+                "Rename" to onRename,
+                "Delete setlist" to onDelete,
+            ),
+        )
     }
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
@@ -564,4 +595,48 @@ fun LibraryStrip(state: MetronomeState, actions: LibraryActions, onOpen: () -> U
             }
         }
     }
+}
+
+/** Ask how to bring in a library file: add it to what's here, or replace everything. */
+@Composable
+fun ImportDialog(file: LibraryFile, current: Library, onConfirm: (replace: Boolean) -> Unit, onDismiss: () -> Unit) {
+    val preview = current.previewImport(file.library)
+    val hasLibrary = current.presets.isNotEmpty() || current.setlists.isNotEmpty()
+    fun part(new: Int, updated: Int, word: String) = listOfNotNull(
+        plural(new, "new $word").takeIf { new > 0 },
+        "$updated updated".takeIf { updated > 0 },
+    ).joinToString(", ")
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(TactusIcons.Library, contentDescription = null) },
+        title = { Text(if (file.name.isBlank()) "Import library?" else "Import “${file.name}”?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(file.contents.replaceFirstChar { it.uppercase() } + ".", style = MaterialTheme.typography.bodyLarge)
+                if (hasLibrary) {
+                    part(preview.newPresets, preview.updatedPresets, "preset").takeIf { it.isNotEmpty() }?.let {
+                        Text("Presets: $it", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    part(preview.newSetlists, preview.updatedSetlists, "setlist").takeIf { it.isNotEmpty() }?.let {
+                        Text("Setlists: $it", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(
+                        "Add keeps everything you have. Replace deletes your current presets and setlists first.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onConfirm(false) }) { Text(if (hasLibrary) "Add" else "Import") } },
+        dismissButton = {
+            Row {
+                if (hasLibrary) {
+                    TextButton(onClick = { onConfirm(true) }) { Text("Replace", color = MaterialTheme.colorScheme.error) }
+                }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+    )
 }
