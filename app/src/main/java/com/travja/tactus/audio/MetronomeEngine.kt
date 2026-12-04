@@ -1,0 +1,145 @@
+package com.travja.tactus.audio
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioTimestamp
+import android.media.AudioTrack
+import android.os.Process
+
+/**
+ * Plays the [Sequencer]'s output through a low-latency [AudioTrack] on a dedicated
+ * high-priority thread, and keeps a short history of scheduled pulses so the UI
+ * (and later the screen and camera flash) can tell which pulse is audible right now.
+ */
+class MetronomeEngine(context: Context) {
+    private val audioManager = context.getSystemService(AudioManager::class.java)
+
+    val sampleRate: Int =
+        audioManager.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 48_000
+    private val framesPerBurst: Int =
+        audioManager.getProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)?.toIntOrNull() ?: 256
+
+    private val sequencer = Sequencer(sampleRate, SoundBank(sampleRate))
+    private val history = PulseHistory(capacity = 64)
+
+    private var track: AudioTrack? = null
+    private var thread: Thread? = null
+    @Volatile private var running = false
+    @Volatile private var framesWritten = 0L
+    private var bufferFrames = 0
+
+    private val timestamp = AudioTimestamp()
+
+    var bpm: Double
+        get() = sequencer.bpm
+        set(value) { sequencer.bpm = value }
+
+    var pattern: Pattern
+        get() = sequencer.pattern
+        set(value) { sequencer.pattern = value }
+
+    val isRunning: Boolean get() = running
+
+    init {
+        sequencer.onPulse = history::add
+    }
+
+    fun start() {
+        if (running) return
+        val minBytes = AudioTrack.getMinBufferSize(
+            sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT,
+        )
+        val t = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setSampleRate(sampleRate)
+                    .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+            )
+            .setBufferSizeInBytes(minBytes)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+            .build()
+        bufferFrames = t.bufferSizeInFrames
+
+        sequencer.reset()
+        history.clear()
+        framesWritten = 0
+        track = t
+        running = true
+        t.play()
+
+        thread = Thread({ renderLoop(t) }, "TactusAudio").apply { start() }
+    }
+
+    fun stop() {
+        if (!running) return
+        running = false
+        thread?.join(500)
+        thread = null
+        track?.run {
+            pause()
+            flush()
+            release()
+        }
+        track = null
+        history.clear()
+    }
+
+    private fun renderLoop(t: AudioTrack) {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+        val buf = FloatArray(framesPerBurst)
+        while (running) {
+            sequencer.render(buf, buf.size)
+            var off = 0
+            while (off < buf.size && running) {
+                val n = t.write(buf, off, buf.size - off, AudioTrack.WRITE_BLOCKING)
+                if (n < 0) return
+                off += n
+            }
+            framesWritten += off
+        }
+    }
+
+    /**
+     * Best estimate of the frame coming out of the speaker right now, using the
+     * hardware timestamp when available. Call from a single thread (the UI thread).
+     */
+    fun playbackFrame(nowNanos: Long = System.nanoTime()): Long {
+        val t = track ?: return 0
+        return if (t.getTimestamp(timestamp)) {
+            timestamp.framePosition + (nowNanos - timestamp.nanoTime) * sampleRate / 1_000_000_000L
+        } else {
+            // No timestamp yet (just started): assume the buffer is full.
+            (framesWritten - bufferFrames).coerceAtLeast(0)
+        }
+    }
+
+    /** The pulse currently sounding (the latest one whose start has reached the speaker). */
+    fun currentPulse(nowNanos: Long = System.nanoTime()): PulseEvent? =
+        if (running) history.latestAtOrBefore(playbackFrame(nowNanos)) else null
+}
+
+/** Small thread-safe ring buffer of recently scheduled pulses. */
+internal class PulseHistory(private val capacity: Int) {
+    private val events = ArrayDeque<PulseEvent>(capacity)
+
+    @Synchronized fun add(e: PulseEvent) {
+        if (events.size == capacity) events.removeFirst()
+        events.addLast(e)
+    }
+
+    @Synchronized fun clear() = events.clear()
+
+    @Synchronized fun latestAtOrBefore(frame: Long): PulseEvent? =
+        events.lastOrNull { it.frame <= frame }
+}
