@@ -10,8 +10,10 @@ import kotlin.math.min
  * each pulse lands on the exact frame where it is due. Pure Kotlin, no Android code,
  * so it can be unit-tested on the JVM.
  *
- * [render] is called from the audio thread. [bpm] and [pattern] may be set from any thread;
- * changes take effect at the next pulse.
+ * [render] is called from the audio thread. [bpm] and [pattern] may be set from any thread.
+ * A tempo change takes effect at the next pulse. A pattern change takes effect at the next
+ * pulse if only accents changed, otherwise at the start of the next beat, continuing from
+ * the same beat of the new pattern, so the count never jumps mid-beat.
  */
 class Sequencer(
     private val sampleRate: Int,
@@ -61,17 +63,40 @@ class Sequencer(
     }
 
     private fun triggerPulse(frame: Long) {
-        val current = pattern
-        if (current !== activePattern) {
-            activePattern = current
-            pulseIndex %= current.pulses.size
-        }
+        val pending = pattern
+        if (pending !== activePattern) switchPattern(pending)
         val pulse = activePattern.pulses[pulseIndex]
         sounds.forAccent(pulse.accent)?.let(::startVoice)
         onPulse?.invoke(PulseEvent(pulseIndex, pulse, frame))
 
         nextPulseFrame += pulse.duration * framesPerBeat()
         pulseIndex = (pulseIndex + 1) % activePattern.pulses.size
+    }
+
+    private fun switchPattern(next: Pattern) {
+        val old = activePattern
+        if (sameStructure(old, next)) {
+            activePattern = next
+            return
+        }
+        val upcoming = old.pulses[pulseIndex]
+        if (!upcoming.isBeatStart) return // finish the current beat first
+        activePattern = next
+        val beat = upcoming.beatIndex
+        val idx = next.pulses.indexOfFirst { it.isBeatStart && it.beatIndex == beat }
+        pulseIndex = if (idx >= 0) idx else 0
+    }
+
+    private fun sameStructure(a: Pattern, b: Pattern): Boolean {
+        if (a.pulses.size != b.pulses.size) return false
+        for (i in a.pulses.indices) {
+            val p = a.pulses[i]
+            val q = b.pulses[i]
+            if (p.duration != q.duration || p.beatIndex != q.beatIndex || p.isBeatStart != q.isBeatStart) {
+                return false
+            }
+        }
+        return true
     }
 
     private fun framesPerBeat(): Double = sampleRate * 60.0 / bpm

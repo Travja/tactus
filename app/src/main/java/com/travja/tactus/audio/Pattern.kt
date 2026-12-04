@@ -11,12 +11,14 @@ enum class Accent { STRONG, NORMAL, SOFT, MUTE }
  * @param accent how loud the click is.
  * @param isBeatStart true for the first pulse of a beat (as opposed to a subdivision).
  * @param isMeasureStart true for the first pulse of the measure.
+ * @param beatIndex which beat of the measure this pulse belongs to (0-based).
  */
 data class Pulse(
     val duration: Double,
     val accent: Accent,
     val isBeatStart: Boolean,
     val isMeasureStart: Boolean,
+    val beatIndex: Int = 0,
 )
 
 /** One measure of pulses. The sequencer loops it. */
@@ -35,6 +37,7 @@ data class Pattern(val pulses: List<Pulse>) {
                     accent = if (i == 0) Accent.STRONG else Accent.NORMAL,
                     isBeatStart = true,
                     isMeasureStart = i == 0,
+                    beatIndex = i,
                 )
             }
         )

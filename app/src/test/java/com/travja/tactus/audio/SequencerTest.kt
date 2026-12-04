@@ -72,3 +72,26 @@ class SequencerTest {
         assertTrue(buf.slice(24_000 until 25_000).any { it != 0f })
     }
 }
+
+class SequencerPatternSwitchTest {
+    private val rate = 48_000
+
+    @Test fun `structural change waits for the next beat and keeps the beat count`() {
+        val quarters = Pattern.simple(4)
+        val eighths = Pattern(List(8) { i ->
+            Pulse(0.5, Accent.NORMAL, i % 2 == 0, i == 0, beatIndex = i / 2)
+        })
+        val seq = Sequencer(rate, SoundBank(rate)).apply { bpm = 60.0; pattern = eighths }
+        val events = mutableListOf<PulseEvent>()
+        seq.onPulse = { e ->
+            events += e
+            if (events.size == 4) seq.pattern = quarters // just played beat 1's off-beat
+        }
+        seq.reset()
+        val buf = FloatArray(rate * 4)
+        seq.render(buf, buf.size)
+        // Eighths at 0, .5, 1, 1.5 s, then quarters from beat 2 (index 2) at 2 s and 3 s.
+        assertEquals(listOf(0L, 24_000L, 48_000L, 72_000L, 96_000L, 144_000L), events.map { it.frame })
+        assertEquals(listOf(0, 1, 2, 3, 2, 3), events.map { it.index })
+    }
+}
