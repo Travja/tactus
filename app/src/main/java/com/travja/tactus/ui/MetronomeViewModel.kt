@@ -9,6 +9,8 @@ import com.travja.tactus.audio.PulseEvent
 import com.travja.tactus.rhythm.Groupings
 import com.travja.tactus.rhythm.Rhythm
 import com.travja.tactus.rhythm.Subdivision
+import com.travja.tactus.sound.LayerSound
+import com.travja.tactus.sound.SoundSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,6 +20,7 @@ import kotlin.math.roundToInt
 data class MetronomeState(
     val bpm: Int = 120,
     val rhythm: Rhythm = Rhythm.of(4, 4),
+    val sounds: SoundSettings = SoundSettings(),
     val playing: Boolean = false,
 )
 
@@ -28,6 +31,7 @@ class MetronomeViewModel(app: Application) : AndroidViewModel(app) {
     val state: StateFlow<MetronomeState> = _state.asStateFlow()
 
     private var appliedRhythm: Rhythm? = null
+    private var appliedSounds: SoundSettings? = null
 
     init {
         apply(_state.value)
@@ -62,6 +66,12 @@ class MetronomeViewModel(app: Application) : AndroidViewModel(app) {
 
     fun resetAccents() = change { it.copy(rhythm = it.rhythm.copy(accents = null)) }
 
+    fun setLayerSound(accent: Accent, layer: LayerSound) = change {
+        it.copy(sounds = it.sounds.with(accent, layer))
+    }
+
+    fun previewSound(accent: Accent) = engine.preview(_state.value.sounds, accent)
+
     fun togglePlaying() {
         if (engine.isRunning) engine.stop() else engine.start()
         _state.update { it.copy(playing = engine.isRunning) }
@@ -81,10 +91,14 @@ class MetronomeViewModel(app: Application) : AndroidViewModel(app) {
             engine.pattern = Pattern(s.rhythm.pulses())
             appliedRhythm = s.rhythm
         }
+        if (s.sounds != appliedSounds) {
+            engine.setSounds(s.sounds)
+            appliedSounds = s.sounds
+        }
     }
 
     override fun onCleared() {
-        engine.stop()
+        engine.release()
     }
 
     companion object {

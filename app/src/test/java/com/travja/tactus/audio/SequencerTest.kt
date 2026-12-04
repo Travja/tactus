@@ -1,9 +1,13 @@
 package com.travja.tactus.audio
 
+import com.travja.tactus.sound.SoundSet
+import com.travja.tactus.sound.SoundSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.ceil
+
+private fun sounds(settings: SoundSettings = SoundSettings()) = SoundSet.build(settings, 48_000)
 
 class SequencerTest {
     private val rate = 48_000
@@ -24,14 +28,14 @@ class SequencerTest {
     }
 
     @Test fun `quarter notes at 120 land exactly every half second`() {
-        val seq = Sequencer(rate, SoundBank(rate)).apply { bpm = 120.0 }
+        val seq = Sequencer(rate, sounds()).apply { bpm = 120.0 }
         val events = run(seq, frames = rate * 60) // one minute
         assertEquals(120, events.size)
         events.forEachIndexed { i, e -> assertEquals(i * 24_000L, e.frame) }
     }
 
     @Test fun `no drift with tempos that do not divide the sample rate`() {
-        val seq = Sequencer(rate, SoundBank(rate)).apply { bpm = 137.0 }
+        val seq = Sequencer(rate, sounds()).apply { bpm = 137.0 }
         val events = run(seq, frames = rate * 600, chunk = 251) // ten minutes
         val framesPerBeat = rate * 60.0 / 137.0
         events.forEachIndexed { i, e ->
@@ -44,7 +48,7 @@ class SequencerTest {
         val pattern = Pattern(List(6) { i ->
             Pulse(third, if (i % 3 == 0) Accent.NORMAL else Accent.SOFT, i % 3 == 0, i == 0)
         })
-        val seq = Sequencer(rate, SoundBank(rate)).apply { bpm = 60.0; this.pattern = pattern }
+        val seq = Sequencer(rate, sounds()).apply { bpm = 60.0; this.pattern = pattern }
         val events = run(seq, frames = rate * 10)
         assertEquals(30, events.size)
         events.forEachIndexed { i, e -> assertEquals(i * 16_000L, e.frame) }
@@ -52,7 +56,7 @@ class SequencerTest {
     }
 
     @Test fun `tempo change takes effect at the next pulse`() {
-        val seq = Sequencer(rate, SoundBank(rate)).apply { bpm = 120.0 }
+        val seq = Sequencer(rate, sounds()).apply { bpm = 120.0 }
         val events = mutableListOf<PulseEvent>()
         seq.onPulse = { events += it; if (events.size == 2) seq.bpm = 60.0 }
         seq.reset()
@@ -62,8 +66,23 @@ class SequencerTest {
         assertEquals(listOf(0L, 24_000L, 72_000L, 120_000L, 168_000L), events.map { it.frame })
     }
 
+    @Test fun `layer volume scales the output and zero volume is silent`() {
+        fun peak(settings: SoundSettings): Float {
+            val seq = Sequencer(rate, sounds(settings)).apply { bpm = 60.0 }
+            seq.reset()
+            val buf = FloatArray(rate / 2)
+            seq.render(buf, buf.size)
+            return buf.maxOf { kotlin.math.abs(it) }
+        }
+        val base = SoundSettings()
+        val full = peak(base.copy(accent = base.accent.copy(volume = 1f)))
+        val half = peak(base.copy(accent = base.accent.copy(volume = 0.5f)))
+        assertEquals(full * 0.25f, half, 1e-4f)
+        assertEquals(0f, peak(base.copy(accent = base.accent.copy(volume = 0f))))
+    }
+
     @Test fun `output contains audio at each click and silence between`() {
-        val seq = Sequencer(rate, SoundBank(rate)).apply { bpm = 120.0 }
+        val seq = Sequencer(rate, sounds()).apply { bpm = 120.0 }
         seq.reset()
         val buf = FloatArray(rate)
         seq.render(buf, buf.size)
@@ -81,7 +100,7 @@ class SequencerPatternSwitchTest {
         val eighths = Pattern(List(8) { i ->
             Pulse(0.5, Accent.NORMAL, i % 2 == 0, i == 0, beatIndex = i / 2)
         })
-        val seq = Sequencer(rate, SoundBank(rate)).apply { bpm = 60.0; pattern = eighths }
+        val seq = Sequencer(rate, sounds()).apply { bpm = 60.0; pattern = eighths }
         val events = mutableListOf<PulseEvent>()
         seq.onPulse = { e ->
             events += e

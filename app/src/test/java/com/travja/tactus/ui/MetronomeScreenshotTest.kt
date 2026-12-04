@@ -8,6 +8,10 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import com.travja.tactus.audio.Accent
 import com.travja.tactus.rhythm.Rhythm
 import com.travja.tactus.rhythm.Subdivision
+import com.travja.tactus.sound.LayerSound
+import com.travja.tactus.sound.Pitch
+import com.travja.tactus.sound.SoundSettings
+import com.travja.tactus.sound.SoundType
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -67,6 +71,17 @@ class MetronomeScreenshotTest {
     @Test fun timeSignatureSheet() {
         captureRoboImage("build/outputs/roborazzi/time-signature.png") {
             Themed { TimeSignatureContent(Rhythm.of(7, 8), { _, _ -> }, {}) }
+        }
+    }
+
+    @Test fun soundSheet() {
+        val settings = SoundSettings(
+            accent = LayerSound(SoundType.COWBELL, Pitch.HIGH, 1f),
+            normal = LayerSound(SoundType.WOODBLOCK, Pitch.MID, 0.8f),
+            soft = LayerSound(SoundType.HIHAT, Pitch.MID, 0.5f),
+        )
+        captureRoboImage("build/outputs/roborazzi/sounds.png") {
+            Themed { SoundContent(settings, { _, _ -> }, {}) }
         }
     }
 }

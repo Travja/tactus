@@ -35,7 +35,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.travja.tactus.audio.Accent
 import com.travja.tactus.rhythm.Notation
+import com.travja.tactus.sound.LayerSound
 import com.travja.tactus.rhythm.Rhythm
 import com.travja.tactus.rhythm.Subdivision
 import kotlin.math.roundToInt
@@ -68,6 +70,8 @@ fun MetronomeScreen(modifier: Modifier = Modifier, vm: MetronomeViewModel = view
             cycleAccent = vm::cycleAccent,
             resetAccents = vm::resetAccents,
             togglePlaying = vm::togglePlaying,
+            setLayerSound = vm::setLayerSound,
+            previewSound = vm::previewSound,
         ),
         modifier = modifier,
     )
@@ -83,6 +87,8 @@ data class MetronomeActions(
     val cycleAccent: (Int) -> Unit = {},
     val resetAccents: () -> Unit = {},
     val togglePlaying: () -> Unit = {},
+    val setLayerSound: (Accent, LayerSound) -> Unit = { _, _ -> },
+    val previewSound: (Accent) -> Unit = {},
 )
 
 /** The metronome screen without a ViewModel, so it can be previewed and screenshot-tested. */
@@ -96,13 +102,14 @@ fun MetronomeContent(
 ) {
     val rhythm = state.rhythm
     var showTimeSignature by remember { mutableStateOf(showTimeSignatureInitially) }
+    var showSounds by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceEvenly,
     ) {
-        // Time signature and tempo reference
+        // Time signature and sounds
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -114,7 +121,9 @@ fun MetronomeContent(
                     Text("  ${rhythm.groupingLabel}", style = MaterialTheme.typography.bodyLarge)
                 }
             }
-            if (rhythm.canToggleTempoUnit) TempoUnitToggle(rhythm, actions.setTempoPerUnit)
+            OutlinedButton(onClick = { showSounds = true }) {
+                Text("♪ Sounds", style = MaterialTheme.typography.titleMedium)
+            }
         }
 
         PulseGrid(rhythm = rhythm, activePulse = activePulse, onTapPulse = actions.cycleAccent)
@@ -134,6 +143,9 @@ fun MetronomeContent(
                 Text(state.bpm.toString(), fontSize = 88.sp, fontWeight = FontWeight.Bold)
             }
             Text("BPM", style = MaterialTheme.typography.titleMedium)
+            if (rhythm.canToggleTempoUnit) {
+                TempoUnitToggle(rhythm, actions.setTempoPerUnit, Modifier.padding(top = 8.dp))
+            }
         }
 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -156,6 +168,15 @@ fun MetronomeContent(
         }
     }
 
+    if (showSounds) {
+        SoundSheet(
+            settings = state.sounds,
+            onChange = actions.setLayerSound,
+            onPreview = actions.previewSound,
+            onDismiss = { showSounds = false },
+        )
+    }
+
     if (showTimeSignature) {
         TimeSignatureSheet(
             rhythm = rhythm,
@@ -167,10 +188,10 @@ fun MetronomeContent(
 }
 
 @Composable
-private fun TempoUnitToggle(rhythm: Rhythm, onChange: (Boolean) -> Unit) {
+private fun TempoUnitToggle(rhythm: Rhythm, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     val beatNote = Notation.noteName(rhythm.unit, rhythm.groups[0])
     val unitNote = Notation.symbol(rhythm.unit)
-    SingleChoiceSegmentedButtonRow {
+    SingleChoiceSegmentedButtonRow(modifier) {
         SegmentedButton(
             selected = !rhythm.tempoPerUnit,
             onClick = { onChange(false) },

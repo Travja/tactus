@@ -1,5 +1,6 @@
 package com.travja.tactus.audio
 
+import com.travja.tactus.sound.SoundSet
 import kotlin.math.ceil
 import kotlin.math.min
 
@@ -17,8 +18,14 @@ import kotlin.math.min
  */
 class Sequencer(
     private val sampleRate: Int,
-    private val sounds: SoundBank,
+    sounds: SoundSet,
 ) {
+    /** Sounds for each accent level. Swap in a new set from any thread. */
+    @Volatile var sounds: SoundSet = sounds
+
+    /** A one-off sound to play as soon as possible (e.g. previewing a sound while running). */
+    @Volatile var pendingPreview: SoundSet.Voice? = null
+
     @Volatile var bpm: Double = 120.0
         set(value) {
             require(value > 0) { "bpm must be positive" }
@@ -44,9 +51,14 @@ class Sequencer(
         framePos = 0
         nextPulseFrame = 0.0
         voices.forEach { it.data = null }
+        pendingPreview = null
     }
 
     fun render(out: FloatArray, frames: Int) {
+        pendingPreview?.let {
+            pendingPreview = null
+            startVoice(it)
+        }
         var i = 0
         while (i < frames) {
             // Tolerate floating-point error from summing fractional frames.
@@ -101,10 +113,11 @@ class Sequencer(
 
     private fun framesPerBeat(): Double = sampleRate * 60.0 / bpm
 
-    private fun startVoice(data: FloatArray) {
+    private fun startVoice(sound: SoundSet.Voice) {
         // Reuse a free voice, or steal the one that has played longest.
         val voice = voices.firstOrNull { it.data == null } ?: voices.maxBy { it.pos }
-        voice.data = data
+        voice.data = sound.data
+        voice.gain = sound.gain
         voice.pos = 0
     }
 
@@ -113,14 +126,18 @@ class Sequencer(
         for (v in voices) {
             val data = v.data ?: continue
             val n = min(to - from, data.size - v.pos)
-            for (k in 0 until n) out[from + k] += data[v.pos + k]
+            val g = v.gain
+            for (k in 0 until n) out[from + k] += data[v.pos + k] * g
             v.pos += n
             if (v.pos >= data.size) v.data = null
         }
+        // Overlapping sounds can sum past full scale; clip rather than wrap.
+        for (k in from until to) out[k] = out[k].coerceIn(-1f, 1f)
     }
 
     private class Voice {
         var data: FloatArray? = null
+        var gain = 1f
         var pos = 0
     }
 

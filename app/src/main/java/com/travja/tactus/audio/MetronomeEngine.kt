@@ -7,6 +7,9 @@ import android.media.AudioManager
 import android.media.AudioTimestamp
 import android.media.AudioTrack
 import android.os.Process
+import com.travja.tactus.sound.SampleCache
+import com.travja.tactus.sound.SoundSet
+import com.travja.tactus.sound.SoundSettings
 
 /**
  * Plays the [Sequencer]'s output through a low-latency [AudioTrack] on a dedicated
@@ -21,7 +24,9 @@ class MetronomeEngine(context: Context) {
     private val framesPerBurst: Int =
         audioManager.getProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)?.toIntOrNull() ?: 256
 
-    private val sequencer = Sequencer(sampleRate, SoundBank(sampleRate))
+    private val samples = SampleCache(sampleRate)
+    private val sequencer = Sequencer(sampleRate, SoundSet.build(SoundSettings(), sampleRate, samples))
+    private var previewTrack: AudioTrack? = null
     private val history = PulseHistory(capacity = 64)
 
     private var track: AudioTrack? = null
@@ -42,29 +47,56 @@ class MetronomeEngine(context: Context) {
 
     val isRunning: Boolean get() = running
 
+    fun setSounds(settings: SoundSettings) {
+        sequencer.sounds = SoundSet.build(settings, sampleRate, samples)
+    }
+
+    /** Play one accent level's sound once, whether or not the metronome is running. */
+    fun preview(settings: SoundSettings, accent: Accent) {
+        val voice = SoundSet.build(settings, sampleRate, samples).forAccent(accent) ?: return
+        if (running) {
+            sequencer.pendingPreview = voice
+            return
+        }
+        previewTrack?.release()
+        val data = FloatArray(voice.data.size) { voice.data[it] * voice.gain }
+        previewTrack = AudioTrack.Builder()
+            .setAudioAttributes(attributes())
+            .setAudioFormat(format())
+            .setBufferSizeInBytes(data.size * 4)
+            .setTransferMode(AudioTrack.MODE_STATIC)
+            .build()
+            .apply {
+                write(data, 0, data.size, AudioTrack.WRITE_BLOCKING)
+                play()
+            }
+    }
+
+    private fun attributes() = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+        .build()
+
+    private fun format() = AudioFormat.Builder()
+        .setSampleRate(sampleRate)
+        .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+        .build()
+
     init {
         sequencer.onPulse = history::add
     }
 
     fun start() {
         if (running) return
+        previewTrack?.release()
+        previewTrack = null
         val minBytes = AudioTrack.getMinBufferSize(
             sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT,
         )
         val t = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setSampleRate(sampleRate)
-                    .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build()
-            )
+            .setAudioAttributes(attributes())
+            .setAudioFormat(format())
             .setBufferSizeInBytes(minBytes)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
@@ -79,6 +111,13 @@ class MetronomeEngine(context: Context) {
         t.play()
 
         thread = Thread({ renderLoop(t) }, "TactusAudio").apply { start() }
+    }
+
+    /** Free everything; call when the engine will not be used again. */
+    fun release() {
+        stop()
+        previewTrack?.release()
+        previewTrack = null
     }
 
     fun stop() {
