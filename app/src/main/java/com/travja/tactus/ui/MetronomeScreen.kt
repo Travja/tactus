@@ -40,7 +40,28 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.core.content.ContextCompat
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import com.travja.tactus.TactusApp
+import com.travja.tactus.playback.MetronomeController
+import com.travja.tactus.playback.MetronomeState
 import com.travja.tactus.audio.Accent
 import com.travja.tactus.flash.FlashMode
 import com.travja.tactus.flash.FlashSettings
@@ -51,8 +72,32 @@ import com.travja.tactus.sound.LayerSound
 import kotlin.math.roundToInt
 
 @Composable
-fun MetronomeScreen(modifier: Modifier = Modifier, vm: MetronomeViewModel = viewModel()) {
+fun MetronomeScreen(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val vm = remember { (context.applicationContext as TactusApp).controller }
     val state by vm.state.collectAsStateWithLifecycle()
+
+    // Keep the screen awake while playing.
+    val view = LocalView.current
+    DisposableEffect(state.playing) {
+        view.keepScreenOn = state.playing
+        onDispose { view.keepScreenOn = false }
+    }
+
+    // Android 13+: ask once per launch to show the playback notification (with its Stop
+    // button). Playback works either way.
+    var askedNotifications by rememberSaveable { mutableStateOf(false) }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val togglePlaying = {
+        if (!state.playing && !askedNotifications && Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            askedNotifications = true
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        vm.togglePlaying()
+    }
 
     // Read the audio clock once per display frame. The active pulse changes a few times a
     // second (recomposes the grid); flash strength changes every frame (redraws only).
@@ -88,7 +133,8 @@ fun MetronomeScreen(modifier: Modifier = Modifier, vm: MetronomeViewModel = view
             setTempoPerUnit = vm::setTempoPerUnit,
             cycleAccent = vm::cycleAccent,
             resetAccents = vm::resetAccents,
-            togglePlaying = vm::togglePlaying,
+            togglePlaying = togglePlaying,
+            tap = vm::tap,
             setLayerSound = vm::setLayerSound,
             previewSound = vm::previewSound,
             setFlash = vm::setFlash,
@@ -109,6 +155,7 @@ data class MetronomeActions(
     val cycleAccent: (Int) -> Unit = {},
     val resetAccents: () -> Unit = {},
     val togglePlaying: () -> Unit = {},
+    val tap: () -> Unit = {},
     val setLayerSound: (Accent, LayerSound) -> Unit = { _, _ -> },
     val previewSound: (Accent) -> Unit = {},
     val setFlash: (FlashSettings) -> Unit = {},
@@ -172,16 +219,17 @@ fun MetronomeContent(
             TempoDisplay(state.bpm, rhythm, actions.setTempoPerUnit)
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     StepButton("−5") { actions.setBpm(state.bpm - 5) }
                     StepButton("−1") { actions.setBpm(state.bpm - 1) }
+                    TapButton(actions.tap)
                     StepButton("+1") { actions.setBpm(state.bpm + 1) }
                     StepButton("+5") { actions.setBpm(state.bpm + 5) }
                 }
                 Slider(
                     value = state.bpm.toFloat(),
                     onValueChange = { actions.setBpm(it.roundToInt()) },
-                    valueRange = MetronomeViewModel.MIN_BPM.toFloat()..MetronomeViewModel.MAX_BPM.toFloat(),
+                    valueRange = MetronomeController.MIN_BPM.toFloat()..MetronomeController.MAX_BPM.toFloat(),
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 )
             }
@@ -326,5 +374,31 @@ private fun SubdivisionChips(
 
 @Composable
 private fun StepButton(label: String, onClick: () -> Unit) {
-    FilledTonalButton(onClick = onClick) { Text(label, fontSize = 18.sp) }
+    FilledTonalButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 14.dp)) {
+        Text(label, fontSize = 18.sp)
+    }
+}
+
+/** Tap along to set the tempo. Fires on touch-down for accurate timing. */
+@Composable
+private fun TapButton(onTap: () -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    Surface(
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.secondary,
+        contentColor = MaterialTheme.colorScheme.onSecondary,
+        modifier = Modifier
+            .height(40.dp)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown()
+                    onTap()
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+            },
+    ) {
+        Box(Modifier.fillMaxHeight().padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
+            Text("Tap", fontSize = 18.sp, fontWeight = FontWeight.Medium)
+        }
+    }
 }

@@ -2,15 +2,20 @@ package com.travja.tactus.rhythm
 
 import com.travja.tactus.audio.Accent
 import com.travja.tactus.audio.Pulse
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 
 /** How each beat is divided into clicks. */
+@Serializable
 sealed interface Subdivision {
     /** [clicks] evenly spaced clicks per beat (1 = beat only, 3 = triplets in 4/4, ...). */
+    @Serializable @SerialName("perBeat")
     data class PerBeat(val clicks: Int) : Subdivision {
         init { require(clicks in 1..MAX_CLICKS) }
     }
 
     /** One click per bottom-number note, e.g. every eighth in 7/8. */
+    @Serializable @SerialName("perUnit")
     data object PerUnit : Subdivision
 
     companion object {
@@ -28,6 +33,7 @@ sealed interface Subdivision {
  * @param accents per-pulse accent overrides, or null for the defaults.
  *   Reset whenever the pulse structure changes.
  */
+@Serializable
 data class Rhythm(
     val groups: List<Int>,
     val unit: Int,

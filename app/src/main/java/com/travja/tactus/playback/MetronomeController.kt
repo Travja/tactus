@@ -1,7 +1,8 @@
-package com.travja.tactus.ui
+package com.travja.tactus.playback
 
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import android.content.Context
+import android.content.Intent
+import androidx.core.content.ContextCompat
 import com.travja.tactus.audio.Accent
 import com.travja.tactus.audio.MetronomeEngine
 import com.travja.tactus.audio.Pattern
@@ -11,11 +12,24 @@ import com.travja.tactus.flash.FlashSettings
 import com.travja.tactus.rhythm.Groupings
 import com.travja.tactus.rhythm.Rhythm
 import com.travja.tactus.rhythm.Subdivision
+import com.travja.tactus.settings.SavedSettings
+import com.travja.tactus.settings.SettingsStore
+import com.travja.tactus.settings.TapTempo
 import com.travja.tactus.sound.LayerSound
 import com.travja.tactus.sound.SoundSettings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlin.math.roundToInt
 
@@ -28,7 +42,13 @@ data class MetronomeState(
     /** A flash mode waiting for the user to accept the photosensitivity warning. */
     val pendingFlashMode: FlashMode? = null,
     val playing: Boolean = false,
-)
+) {
+    fun toSaved() = SavedSettings(bpm, rhythm, sounds, flash, flashWarningAccepted)
+
+    companion object {
+        fun from(s: SavedSettings) = MetronomeState(s.bpm, s.rhythm, s.sounds, s.flash, s.flashWarningAccepted)
+    }
+}
 
 /** What the screen should show on one display frame. */
 data class VisualFrame(
@@ -41,10 +61,20 @@ data class VisualFrame(
     }
 }
 
-class MetronomeViewModel(app: Application) : AndroidViewModel(app) {
+/**
+ * Owns the audio engine and the metronome's settings for the whole app, so playback
+ * continues without the UI (screen off, other apps) and the notification can control it.
+ * Call from the main thread.
+ */
+@OptIn(FlowPreview::class)
+class MetronomeController(context: Context) {
+    private val app = context.applicationContext
     private val engine = MetronomeEngine(app)
+    private val store = SettingsStore(app)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val tapTempo = TapTempo()
 
-    private val _state = MutableStateFlow(MetronomeState())
+    private val _state = MutableStateFlow(MetronomeState.from(store.load()))
     val state: StateFlow<MetronomeState> = _state.asStateFlow()
 
     private var appliedRhythm: Rhythm? = null
@@ -52,9 +82,19 @@ class MetronomeViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         apply(_state.value)
+        // Save shortly after changes settle (slider drags produce many changes).
+        _state.map { it.toSaved() }.distinctUntilChanged().drop(1).debounce(400)
+            .onEach(store::save).launchIn(scope)
+        // Keep the notification's text current while playing.
+        _state.map { Triple(it.playing, it.bpm, it.rhythm.timeSignatureLabel) }.distinctUntilChanged()
+            .onEach { if (it.first) PlaybackService.refresh(app) }.launchIn(scope)
     }
 
     fun setBpm(bpm: Int) = change { it.copy(bpm = bpm.coerceIn(MIN_BPM, MAX_BPM)) }
+
+    fun tap() {
+        tapTempo.tap(System.nanoTime())?.let(::setBpm)
+    }
 
     fun setTimeSignature(numerator: Int, unit: Int) = change {
         it.copy(rhythm = it.rhythm.withTimeSignature(Groupings.default(numerator, unit), unit))
@@ -108,10 +148,24 @@ class MetronomeViewModel(app: Application) : AndroidViewModel(app) {
 
     fun declineFlashWarning() = _state.update { it.copy(pendingFlashMode = null) }
 
-    fun togglePlaying() {
-        if (engine.isRunning) engine.stop() else engine.start()
-        _state.update { it.copy(playing = engine.isRunning) }
+    fun togglePlaying() = if (engine.isRunning) stop() else start()
+
+    fun start() {
+        if (engine.isRunning) return
+        engine.start()
+        _state.update { it.copy(playing = true) }
+        ContextCompat.startForegroundService(app, Intent(app, PlaybackService::class.java))
     }
+
+    fun stop() {
+        if (!engine.isRunning) return
+        engine.stop()
+        _state.update { it.copy(playing = false) }
+        app.stopService(Intent(app, PlaybackService::class.java))
+    }
+
+    /** One line for the notification, e.g. "♩ = 120 · 4/4". */
+    fun summary(): String = _state.value.let { "${it.rhythm.tempoNoteLabel} = ${it.bpm} · ${it.rhythm.timeSignatureLabel}" }
 
     /**
      * What to draw for the display frame starting at [frameTimeNanos] (System.nanoTime base).
@@ -151,10 +205,6 @@ class MetronomeViewModel(app: Application) : AndroidViewModel(app) {
             engine.setSounds(s.sounds)
             appliedSounds = s.sounds
         }
-    }
-
-    override fun onCleared() {
-        engine.release()
     }
 
     companion object {

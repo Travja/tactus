@@ -2,6 +2,7 @@ package com.travja.tactus.flash
 
 import com.travja.tactus.audio.Accent
 import com.travja.tactus.audio.Pulse
+import kotlinx.serialization.Serializable
 import kotlin.math.min
 
 enum class FlashMode(val label: String) {
@@ -21,6 +22,7 @@ enum class FlashStyle(val label: String) {
  * @param offsetMs visual timing offset; positive shows visuals later, negative earlier.
  *   Applies to both the flash and the pulse grid highlight.
  */
+@Serializable
 data class FlashSettings(
     val mode: FlashMode = FlashMode.OFF,
     val style: FlashStyle = FlashStyle.FULL,

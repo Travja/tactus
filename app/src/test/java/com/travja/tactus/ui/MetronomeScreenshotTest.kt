@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.travja.tactus.audio.Accent
 import com.travja.tactus.flash.FlashMode
+import com.travja.tactus.playback.MetronomeState
 import com.travja.tactus.flash.FlashSettings
 import com.travja.tactus.flash.FlashStyle
 import com.travja.tactus.rhythm.Rhythm
