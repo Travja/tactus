@@ -1,0 +1,3 @@
+<resources>
+    <style name="Theme.Tactus" parent="android:Theme.Material.NoActionBar" />
+</resources>
