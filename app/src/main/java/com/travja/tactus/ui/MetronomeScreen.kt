@@ -83,6 +83,8 @@ import com.travja.tactus.flash.TorchSettings
 import com.travja.tactus.playback.MetronomeController
 import com.travja.tactus.playback.MetronomeState
 import com.travja.tactus.practice.PracticeSettings
+import com.travja.tactus.practice.SilentSettings
+import com.travja.tactus.haptics.VibrationSettings
 import com.travja.tactus.rhythm.Notation
 import com.travja.tactus.rhythm.Rhythm
 import com.travja.tactus.rhythm.Subdivision
@@ -161,6 +163,7 @@ fun MetronomeScreen(modifier: Modifier = Modifier) {
     val measurePosition = remember { mutableFloatStateOf(-1f) }
     val beatGlow = remember { mutableFloatStateOf(0f) }
     var practicePosition by remember { mutableStateOf<PracticePosition?>(null) }
+    var silentNow by remember { mutableStateOf(false) }
     var celebrate by remember { mutableStateOf(false) }
     LaunchedEffect(state.playing) {
         if (!state.playing) {
@@ -169,6 +172,7 @@ fun MetronomeScreen(modifier: Modifier = Modifier) {
             measurePosition.floatValue = -1f
             beatGlow.floatValue = 0f
             practicePosition = null
+            silentNow = false
             return@LaunchedEffect
         }
         var celebrated = false
@@ -181,6 +185,7 @@ fun MetronomeScreen(modifier: Modifier = Modifier) {
                 measurePosition.floatValue = v.measurePosition
                 beatGlow.floatValue = v.beatGlow
                 if (v.practice != practicePosition) practicePosition = v.practice
+                if (v.silent != silentNow) silentNow = v.silent
                 if (v.practice?.goalReached == true && !celebrated) {
                     celebrated = true
                     celebrate = true
@@ -193,6 +198,7 @@ fun MetronomeScreen(modifier: Modifier = Modifier) {
         state = state,
         activePulse = activePulse,
         practicePosition = practicePosition,
+        silentNow = silentNow,
         celebrate = celebrate,
         onCelebrationDone = { celebrate = false },
         flashStrength = { flashStrength.floatValue },
@@ -219,6 +225,8 @@ fun MetronomeScreen(modifier: Modifier = Modifier) {
             setPractice = vm::setPractice,
             startPractice = vm::startPractice,
             endPractice = { celebrate = false; vm.endPractice() },
+            setSilent = vm::setSilent,
+            setVibration = vm::setVibration,
             library = LibraryActions(
                 savePresetAs = vm::savePresetAs,
                 updatePreset = vm::updatePreset,
@@ -249,6 +257,8 @@ fun MetronomeScreen(modifier: Modifier = Modifier) {
         modifier = modifier,
         torchAvailable = vm.torchAvailable,
         torchCanDim = vm.torchCanDim,
+        vibrationAvailable = vm.vibrationAvailable,
+        vibrationCanVary = vm.vibrationCanVary,
     )
 }
 
@@ -273,6 +283,8 @@ data class MetronomeActions(
     val setPractice: (PracticeSettings) -> Unit = {},
     val startPractice: () -> Unit = {},
     val endPractice: () -> Unit = {},
+    val setSilent: (SilentSettings) -> Unit = {},
+    val setVibration: (VibrationSettings) -> Unit = {},
     val library: LibraryActions = LibraryActions(),
 )
 
@@ -296,10 +308,13 @@ fun MetronomeContent(
     measurePosition: () -> Float = { -1f },
     beatGlow: () -> Float = { 0f },
     practicePosition: PracticePosition? = null,
+    silentNow: Boolean = false,
     celebrate: Boolean = false,
     onCelebrationDone: () -> Unit = {},
     torchAvailable: Boolean = false,
     torchCanDim: Boolean = false,
+    vibrationAvailable: Boolean = true,
+    vibrationCanVary: Boolean = true,
 ) {
     val rhythm = state.rhythm
     var sheet by remember { mutableStateOf<Sheet?>(null) }
@@ -311,8 +326,8 @@ fun MetronomeContent(
         ) {
             TopBar(
                 rhythm = rhythm,
-                flashOn = state.anyFlashOn,
-                practiceOn = state.practiceActive,
+                flashOn = state.anyCueOn,
+                practiceOn = state.practiceActive || state.silent.enabled,
                 onTimeSignature = { sheet = Sheet.TimeSignature },
                 onPractice = { sheet = Sheet.Practice },
                 onFlash = { sheet = Sheet.Flash },
@@ -341,6 +356,7 @@ fun MetronomeContent(
                     measurePosition = measurePosition,
                     glow = beatGlow,
                     onBpmChange = if (state.practiceActive) null else actions.setBpm,
+                    silent = silentNow,
                     modifier = Modifier.widthIn(max = 340.dp).aspectRatio(1f, matchHeightConstraintsFirst = true),
                 )
             }
@@ -367,6 +383,16 @@ fun MetronomeContent(
                     onEnd = actions.endPractice,
                 )
                 Spacer(Modifier.height(14.dp))
+            }
+
+            if (state.silent.enabled) {
+                SilentPill(
+                    state.silent,
+                    silentNow = silentNow,
+                    onEdit = { sheet = Sheet.Practice },
+                    onOff = { actions.setSilent(state.silent.copy(enabled = false)) },
+                )
+                Spacer(Modifier.height(12.dp))
             }
 
             Transport(
@@ -416,6 +442,10 @@ fun MetronomeContent(
             torchAvailable = torchAvailable,
             torchCanDim = torchCanDim,
             onTorchChange = actions.setTorch,
+            vibration = state.vibration,
+            vibrationAvailable = vibrationAvailable,
+            vibrationCanVary = vibrationCanVary,
+            onVibrationChange = actions.setVibration,
             onDismiss = { sheet = null },
         )
         Sheet.Practice -> PracticeSheet(
@@ -427,6 +457,8 @@ fun MetronomeContent(
                 sheet = null
                 actions.startPractice()
             },
+            silent = state.silent,
+            onSilentChange = actions.setSilent,
             onDismiss = { sheet = null },
         )
         Sheet.Library -> LibrarySheet(state = state, actions = actions.library, onDismiss = { sheet = null })
@@ -470,7 +502,7 @@ private fun TopBar(
         Box(Modifier.weight(1f))
         TopBarButton(TactusIcons.Library, "Presets and setlists", false, onLibrary)
         TopBarButton(TactusIcons.TrendingUp, "Practice", practiceOn, onPractice)
-        TopBarButton(TactusIcons.Flash, "Flash", flashOn, onFlash)
+        TopBarButton(TactusIcons.Flash, "Flash and vibration", flashOn, onFlash)
         TopBarButton(TactusIcons.Volume, "Sounds", false, onSounds)
     }
 }
@@ -641,6 +673,29 @@ private fun TapButton(onTap: () -> Unit) {
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text("TAP TEMPO", style = MaterialTheme.typography.labelLarge, letterSpacing = 2.sp)
+        }
+    }
+}
+
+/** Shows the silent-measure trainer is on, lighting up while a silent measure plays. */
+@Composable
+private fun SilentPill(settings: SilentSettings, silentNow: Boolean, onEdit: () -> Unit, onOff: () -> Unit) {
+    Surface(
+        onClick = onEdit,
+        shape = CircleShape,
+        color = if (silentNow) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = if (silentNow) MaterialTheme.colorScheme.onTertiary else MaterialTheme.colorScheme.onSurface,
+    ) {
+        Row(Modifier.padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(TactusIcons.VolumeOff, contentDescription = null, modifier = Modifier.size(18.dp))
+            Text(
+                "Play ${settings.playMeasures} · silent ${settings.silentMeasures}",
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(start = 8.dp),
+            )
+            IconButton(onClick = onOff, modifier = Modifier.size(36.dp)) {
+                Icon(TactusIcons.Close, contentDescription = "Turn off silent measures", modifier = Modifier.size(18.dp))
+            }
         }
     }
 }

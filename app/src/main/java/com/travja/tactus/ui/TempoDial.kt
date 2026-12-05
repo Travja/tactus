@@ -53,6 +53,7 @@ fun TempoDial(
     glow: () -> Float,
     onBpmChange: ((Int) -> Unit)?,
     modifier: Modifier = Modifier,
+    silent: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
@@ -184,10 +185,10 @@ fun TempoDial(
                 textAlign = TextAlign.Center,
             )
             Text(
-                tempoName(bpm).uppercase(),
+                if (silent) "SILENT · KEEP GOING" else tempoName(bpm).uppercase(),
                 style = MaterialTheme.typography.labelLarge,
                 letterSpacing = 3.sp,
-                color = scheme.primary,
+                color = if (silent) scheme.tertiary else scheme.primary,
             )
         }
     }

@@ -11,7 +11,8 @@ class SynthTest {
             val name = "$type/$pitch"
             val s = Synth.render(type, pitch, 48_000)
             assertTrue("$name too short", s.size > 48_000 * 0.02)
-            assertTrue("$name too long", s.size <= 48_000 * 0.3)
+            val maxSeconds = if (type == SoundType.COWBELL) 0.4 else 0.3 // a bell has to ring
+            assertTrue("$name too long", s.size <= 48_000 * maxSeconds)
             assertTrue("$name has NaN", s.all { it.isFinite() })
             assertEquals("$name peak", 0.9f * Synth.loudnessTrim(type), s.maxOf { abs(it) }, 1e-4f)
             assertEquals("$name starts silent (no pop)", 0f, s[0], 0f)

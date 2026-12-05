@@ -86,6 +86,7 @@ data class LibraryFile(
             p.copy(
                 bpm = p.bpm.coerceIn(MIN_BPM, MAX_BPM),
                 rhythm = p.rhythm.normalized(),
+                sounds = p.sounds.upgraded(),
                 practice = p.practice.normalized(MIN_BPM, MAX_BPM),
             )
         }

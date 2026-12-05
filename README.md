@@ -14,6 +14,8 @@ A sample-accurate Android metronome.
   per-layer pitch and volume
 - Screen flash (full screen or border) and camera flash on measures or beats, each with its own
   timing calibration
+- Vibrate on measures or beats, with a stronger buzz on the downbeat
+- Silent-measure trainer: the click drops out for a few measures while you keep time
 - Practice mode: step the tempo from a start to a goal, a set number of runs per tempo, with a
   count-in before every run — and confetti when you reach the goal
 - Presets (tempo, rhythm, sounds, practice settings) and setlists you step through with ◀ ▶

@@ -28,6 +28,7 @@ import com.travja.tactus.flash.FlashSettings
 import com.travja.tactus.flash.FlashStyle
 import com.travja.tactus.flash.TorchSettings
 import androidx.compose.material3.HorizontalDivider
+import com.travja.tactus.haptics.VibrationSettings
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -39,6 +40,10 @@ fun FlashSheet(
     torchAvailable: Boolean,
     torchCanDim: Boolean,
     onTorchChange: (TorchSettings) -> Unit,
+    vibration: VibrationSettings,
+    vibrationAvailable: Boolean,
+    vibrationCanVary: Boolean,
+    onVibrationChange: (VibrationSettings) -> Unit,
     onDismiss: () -> Unit,
 ) {
     // A transparent scrim keeps the screen behind visible, so you can watch the flash while calibrating.
@@ -47,7 +52,10 @@ fun FlashSheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         scrimColor = androidx.compose.ui.graphics.Color.Transparent,
     ) {
-        FlashContent(settings, onChange, torch, torchAvailable, torchCanDim, onTorchChange)
+        FlashContent(
+            settings, onChange, torch, torchAvailable, torchCanDim, onTorchChange,
+            vibration, vibrationAvailable, vibrationCanVary, onVibrationChange,
+        )
     }
 }
 
@@ -59,6 +67,10 @@ fun FlashContent(
     torchAvailable: Boolean = false,
     torchCanDim: Boolean = false,
     onTorchChange: (TorchSettings) -> Unit = {},
+    vibration: VibrationSettings = VibrationSettings(),
+    vibrationAvailable: Boolean = true,
+    vibrationCanVary: Boolean = true,
+    onVibrationChange: (VibrationSettings) -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -68,7 +80,7 @@ fun FlashContent(
             .padding(bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Flash", style = MaterialTheme.typography.titleLarge)
+        Text("Flash & vibration", style = MaterialTheme.typography.titleLarge)
 
         Text("Screen", style = MaterialTheme.typography.titleMedium)
         Segmented(FlashMode.entries, settings.mode, { it.label }) { onChange(settings.copy(mode = it)) }
@@ -129,6 +141,33 @@ fun FlashContent(
                 help = "The flash LED takes a moment to light, and phones differ, so it has its own " +
                     "timing. Point it at a wall to compare with the click.",
             ) { onTorchChange(torch.copy(offsetMs = it)) }
+        }
+
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+
+        Text("Vibration", style = MaterialTheme.typography.titleMedium)
+        if (!vibrationAvailable) {
+            Text(
+                "This device can't vibrate.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Text(
+                "Feel the beat when the click is hard to hear. The first beat of each measure buzzes harder.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Segmented(VibrationSettings.MODES, vibration.mode, { it.label }) { onVibrationChange(vibration.copy(mode = it)) }
+            if (vibrationCanVary) {
+                LabeledSlider(
+                    label = "Strength",
+                    value = vibration.strength,
+                    range = 0.1f..1f,
+                    valueText = "${(vibration.strength * 100).roundToInt()}%",
+                    enabled = vibration.mode != FlashMode.OFF,
+                ) { onVibrationChange(vibration.copy(strength = it)) }
+            }
         }
     }
 }

@@ -25,11 +25,7 @@ object Synth {
             SoundType.WOODBLOCK -> tone(sr, 0.09) { t ->
                 (sin(TAU * 720 * p * t) + 0.5 * sin(TAU * 1880 * p * t) * exp(-t / 0.006)) * exp(-t / 0.022)
             }
-            SoundType.COWBELL -> tone(sr, 0.3) { t ->
-                // Two detuned square-ish tones (first three odd harmonics), classic drum-machine style.
-                val body = squareish(TAU * 540 * p * t) + squareish(TAU * 800 * p * t)
-                body * (0.6 * exp(-t / 0.012) + 0.4 * exp(-t / 0.09))
-            }
+            SoundType.COWBELL -> cowbell(sr, p)
             SoundType.CLAVE -> tone(sr, 0.06) { t ->
                 sin(TAU * 2450 * p * t) * exp(-t / 0.011)
             }
@@ -56,7 +52,57 @@ object Synth {
         return tone(sr, seconds) { t -> f(t) + noiseLevel * (rnd.nextDouble() * 2 - 1) * exp(-t / noiseDecay) }
     }
 
-    private fun squareish(x: Double) = sin(x) + sin(3 * x) / 3 + sin(5 * x) / 5
+    /**
+     * The classic drum-machine cowbell: two full square waves a dissonant interval apart
+     * (their many clashing harmonics give the metallic clang), through a band-pass filter
+     * that keeps the bell's middle range, with a sharp strike that rings on.
+     */
+    private fun cowbell(sr: Double, p: Double): FloatArray {
+        val n = (sr * 0.38).toInt()
+        val f1 = 540 * p
+        val f2 = 800 * p
+        val raw = DoubleArray(n) { i ->
+            val t = i / sr
+            square(TAU * f1 * t, f1, sr) + square(TAU * f2 * t, f2, sr)
+        }
+        val filtered = bandPass(raw, sr, center = 1250 * p, q = 1.4)
+        return FloatArray(n) { i ->
+            val t = i / sr
+            val env = 0.62 * exp(-t / 0.018) + 0.38 * exp(-t / 0.16)
+            val tail = min(1.0, (n - i) / (sr * 0.06)) // fade the last 60 ms so it never cuts off
+            (filtered[i] * env * tail).toFloat()
+        }
+    }
+
+    /** Band-limited square wave: odd harmonics up to just below Nyquist, so it doesn't alias. */
+    private fun square(x: Double, f: Double, sr: Double): Double {
+        var sum = 0.0
+        var k = 1
+        while (k * f < sr * 0.45) {
+            sum += sin(k * x) / k
+            k += 2
+        }
+        return sum
+    }
+
+    /** RBJ biquad band-pass (constant 0 dB peak gain). */
+    private fun bandPass(x: DoubleArray, sr: Double, center: Double, q: Double): DoubleArray {
+        val w = TAU * center / sr
+        val alpha = sin(w) / (2 * q)
+        val a0 = 1 + alpha
+        val b0 = alpha / a0
+        val b2 = -alpha / a0
+        val a1 = -2 * kotlin.math.cos(w) / a0
+        val a2 = (1 - alpha) / a0
+        val y = DoubleArray(x.size)
+        var x1 = 0.0; var x2 = 0.0; var y1 = 0.0; var y2 = 0.0
+        for (i in x.indices) {
+            val v = b0 * x[i] + b2 * x2 - a1 * y1 - a2 * y2
+            x2 = x1; x1 = x[i]; y2 = y1; y1 = v
+            y[i] = v
+        }
+        return y
+    }
 
     /** Flat tone with short fades at both ends. */
     private fun gate(t: Double, length: Double, fade: Double) = min(1.0, min(t, length - t) / fade).coerceAtLeast(0.0)

@@ -24,6 +24,8 @@ import com.travja.tactus.library.LibraryFile
 import com.travja.tactus.library.Preset
 import com.travja.tactus.library.Setlist
 import com.travja.tactus.library.SetlistPosition
+import com.travja.tactus.practice.SilentSettings
+import com.travja.tactus.haptics.VibrationSettings
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -48,6 +50,7 @@ class MetronomeScreenshotTest {
         practice: PracticePosition? = null,
         measure: Float = -1f,
         dark: Boolean = true,
+        silentNow: Boolean = false,
     ) {
         captureRoboImage("build/outputs/roborazzi/$name.png") {
             Themed(dark) {
@@ -56,6 +59,7 @@ class MetronomeScreenshotTest {
                     flashStrength = { flash }, flashAccent = { flashAccent },
                     measurePosition = { measure }, beatGlow = { if (active >= 0) 0.6f else 0f },
                     practicePosition = practice,
+                    silentNow = silentNow,
                 )
             }
         }
@@ -241,6 +245,34 @@ class MetronomeScreenshotTest {
         )
         captureRoboImage("build/outputs/roborazzi/import-dialog.png") {
             Themed { ImportDialog(incoming, sampleLibrary, onConfirm = {}, onDismiss = {}) }
+        }
+    }
+
+    @Test fun silentMeasure() = snap(
+        "silent-measure",
+        MetronomeState(rhythm = Rhythm.of(4, 4), silent = SilentSettings(enabled = true, playMeasures = 2, silentMeasures = 2), playing = true),
+        active = 1, measure = 0.3f, silentNow = true,
+    )
+
+    @Test fun practiceSheetWithSilent() {
+        captureRoboImage("build/outputs/roborazzi/practice-sheet-silent.png") {
+            Themed {
+                PracticeContent(
+                    PracticeSettings(), Rhythm.of(4, 4), active = false, onChange = {}, onStart = {},
+                    silent = SilentSettings(enabled = true, playMeasures = 4, silentMeasures = 2),
+                )
+            }
+        }
+    }
+
+    @Test fun flashSheetVibration() {
+        captureRoboImage("build/outputs/roborazzi/flash-vibration.png") {
+            Themed {
+                FlashContent(
+                    FlashSettings(), onChange = {}, torchAvailable = true,
+                    vibration = VibrationSettings(mode = FlashMode.BEAT, strength = 0.8f),
+                )
+            }
         }
     }
 }

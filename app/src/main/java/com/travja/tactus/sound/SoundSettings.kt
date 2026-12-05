@@ -50,8 +50,10 @@ enum class SoundLayer(val title: String, val description: String) {
 @Serializable
 data class SoundSettings(
     val accent: LayerSound = LayerSound(SoundType.CLICK, Pitch.HIGH, 1.0f),
-    val normal: LayerSound = LayerSound(SoundType.CLICK, Pitch.MID, 0.85f),
-    val soft: LayerSound = LayerSound(SoundType.CLICK, Pitch.MID, 0.6f),
+    // Three clearly different levels: accent high, beats mid and nearly as loud,
+    // subdivisions lower and much quieter so the beat stands out from them.
+    val normal: LayerSound = LayerSound(SoundType.CLICK, Pitch.MID, 0.9f),
+    val soft: LayerSound = LayerSound(SoundType.CLICK, Pitch.LOW, 0.5f),
     val countIn: LayerSound = LayerSound(SoundType.BEEP, Pitch.HIGH, 0.9f),
 ) {
     operator fun get(layer: SoundLayer): LayerSound = when (layer) {
@@ -61,10 +63,21 @@ data class SoundSettings(
         SoundLayer.COUNT_IN -> countIn
     }
 
+    /** Settings saved with the first version's defaults, moved to the current ones. */
+    fun upgraded(): SoundSettings = copy(
+        normal = if (normal == OLD_NORMAL) SoundSettings().normal else normal,
+        soft = if (soft == OLD_SOFT) SoundSettings().soft else soft,
+    )
+
     fun with(layer: SoundLayer, sound: LayerSound): SoundSettings = when (layer) {
         SoundLayer.ACCENT -> copy(accent = sound)
         SoundLayer.NORMAL -> copy(normal = sound)
         SoundLayer.SOFT -> copy(soft = sound)
         SoundLayer.COUNT_IN -> copy(countIn = sound)
+    }
+
+    private companion object {
+        val OLD_NORMAL = LayerSound(SoundType.CLICK, Pitch.MID, 0.85f)
+        val OLD_SOFT = LayerSound(SoundType.CLICK, Pitch.MID, 0.6f)
     }
 }

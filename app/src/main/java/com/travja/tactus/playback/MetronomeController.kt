@@ -13,6 +13,9 @@ import com.travja.tactus.flash.TorchDriver
 import com.travja.tactus.flash.TorchSettings
 import com.travja.tactus.audio.PracticePosition
 import com.travja.tactus.practice.PracticeSettings
+import com.travja.tactus.haptics.VibrationDriver
+import com.travja.tactus.haptics.VibrationSettings
+import com.travja.tactus.practice.SilentSettings
 import com.travja.tactus.library.Library
 import com.travja.tactus.library.LibraryFile
 import com.travja.tactus.library.merge
@@ -71,8 +74,13 @@ data class MetronomeState(
     val setlistPosition: SetlistPosition? = null,
     /** A file waiting for the user to choose merge or replace. Not saved. */
     val pendingImport: LibraryFile? = null,
+    val silent: SilentSettings = SilentSettings(),
+    val vibration: VibrationSettings = VibrationSettings(),
     val playing: Boolean = false,
 ) {
+    /** Screen flash, camera flash or vibration is on (lights up the top bar button). */
+    val anyCueOn: Boolean get() = anyFlashOn || vibration.mode != FlashMode.OFF
+
     val loadedPreset: Preset? get() = library.preset(loadedPresetId)
 
     /** True when the loaded preset no longer matches the current settings. */
@@ -85,6 +93,7 @@ data class MetronomeState(
 
     fun toSaved() = SavedSettings(
         bpm, rhythm, sounds, flash, flashWarningAccepted, practice, torch, library, loadedPresetId, setlistPosition,
+        silent, vibration,
     )
 
     companion object {
@@ -92,6 +101,7 @@ data class MetronomeState(
             s.bpm, s.rhythm, s.sounds, s.flash, s.flashWarningAccepted,
             torch = s.torch, practice = s.practice, library = s.library,
             loadedPresetId = s.loadedPresetId, setlistPosition = s.setlistPosition,
+            silent = s.silent, vibration = s.vibration,
         )
     }
 }
@@ -106,6 +116,8 @@ data class VisualFrame(
     val measurePosition: Float = -1f,
     /** 0..1, swelling at each beat and fading quickly. */
     val beatGlow: Float = 0f,
+    /** In a silent measure of the trainer. */
+    val silent: Boolean = false,
 ) {
     companion object {
         val IDLE = VisualFrame()
@@ -125,6 +137,11 @@ class MetronomeController(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val tapTempo = TapTempo()
     private val torch = TorchDriver(app, engine)
+    private val vibration = VibrationDriver(app, engine)
+
+    /** Whether this phone can vibrate, and at different strengths. */
+    val vibrationAvailable: Boolean get() = vibration.available
+    val vibrationCanVary: Boolean get() = vibration.canVaryStrength
 
     /** Whether this phone has a camera flash, and whether it can be dimmed. */
     val torchAvailable: Boolean get() = torch.available
@@ -357,6 +374,10 @@ class MetronomeController(context: Context) {
 
     fun cancelImport() = _state.update { it.copy(pendingImport = null) }
 
+    fun setSilent(s: SilentSettings) = change { it.copy(silent = s.normalized()) }
+
+    fun setVibration(v: VibrationSettings) = change { it.copy(vibration = v.copy(strength = v.strength.coerceIn(0.1f, 1f))) }
+
     fun togglePlaying() = if (engine.isRunning) stop() else start()
 
     fun start() {
@@ -365,6 +386,7 @@ class MetronomeController(context: Context) {
         engine.practice = if (s.practiceActive) s.practice.toProgram() else null
         engine.start()
         torch.start()
+        vibration.start()
         _state.update { it.copy(playing = true) }
         ContextCompat.startForegroundService(app, Intent(app, PlaybackService::class.java))
     }
@@ -372,6 +394,7 @@ class MetronomeController(context: Context) {
     fun stop() {
         if (!engine.isRunning) return
         torch.stop()
+        vibration.stop()
         engine.stop()
         _state.update { it.copy(playing = false) }
         app.stopService(Intent(app, PlaybackService::class.java))
@@ -408,11 +431,11 @@ class MetronomeController(context: Context) {
         val measurePos = if (active.index in pulseStarts.indices) {
             ((pulseStarts[active.index] + progress * active.pulse.duration) / measureLength).toFloat()
         } else -1f
-        val glow = engine.pulseAt(frame) { it.isBeatStart }?.let { b ->
+        val glow = engine.pulseAt(frame) { it.isBeatStart && it.accent != Accent.MUTE }?.let { b ->
             val t = 1 - (frame - b.frame).toDouble() / engine.sampleRate / GLOW_SECONDS
             if (t > 0) (t * t).toFloat() else 0f
         } ?: 0f
-        return VisualFrame(active.index, strength, accent, active.practice, measurePos, glow)
+        return VisualFrame(active.index, strength, accent, active.practice, measurePos, glow, active.silent)
     }
 
     private inline fun change(f: (MetronomeState) -> MetronomeState) {
@@ -431,6 +454,9 @@ class MetronomeController(context: Context) {
             measureLength = t
         }
         torch.settings = s.torch
+        vibration.settings = s.vibration
+        if (engine.isRunning && s.vibration.mode != FlashMode.OFF) vibration.start()
+        engine.silence = s.silent.toProgram()
         if (engine.isRunning && s.torch.mode != FlashMode.OFF) torch.start() // no-op if already running
         if (s.sounds != appliedSounds) {
             engine.setSounds(s.sounds)

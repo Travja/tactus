@@ -27,7 +27,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Switch
 import com.travja.tactus.practice.PracticeSettings
+import com.travja.tactus.practice.SilentSettings
 import com.travja.tactus.rhythm.Rhythm
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -40,10 +43,12 @@ fun PracticeSheet(
     active: Boolean,
     onChange: (PracticeSettings) -> Unit,
     onStart: () -> Unit,
+    silent: SilentSettings,
+    onSilentChange: (SilentSettings) -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        PracticeContent(settings, rhythm, active, onChange, onStart)
+        PracticeContent(settings, rhythm, active, onChange, onStart, silent, onSilentChange)
     }
 }
 
@@ -54,6 +59,8 @@ fun PracticeContent(
     active: Boolean,
     onChange: (PracticeSettings) -> Unit,
     onStart: () -> Unit,
+    silent: SilentSettings = SilentSettings(),
+    onSilentChange: (SilentSettings) -> Unit = {},
 ) {
     val note = rhythm.tempoNoteLabel
     Column(
@@ -65,6 +72,7 @@ fun PracticeContent(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text("Practice", style = MaterialTheme.typography.titleLarge)
+        Text("Tempo trainer", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
         Text(
             "Play a phrase a few times at each tempo, stepping up toward your goal, with a count-in before every run.",
             style = MaterialTheme.typography.bodySmall,
@@ -99,6 +107,37 @@ fun PracticeContent(
         )
         Button(onClick = onStart, modifier = Modifier.fillMaxWidth()) {
             Text(if (active) "Restart practice" else "Start practice")
+        }
+
+        HorizontalDivider(Modifier.padding(vertical = 12.dp))
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Silent measures", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "The click drops out for a few measures while you keep time, then comes back so you " +
+                        "can hear whether you drifted. Works on its own or with the tempo trainer.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = silent.enabled,
+                onCheckedChange = { onSilentChange(silent.copy(enabled = it)) },
+                modifier = Modifier.padding(start = 16.dp),
+            )
+        }
+        if (silent.enabled) {
+            Stepper(
+                "Play",
+                plural(silent.playMeasures, "measure"),
+                { onSilentChange(silent.copy(playMeasures = silent.playMeasures + it)) },
+            )
+            Stepper(
+                "Then silent",
+                plural(silent.silentMeasures, "measure"),
+                { onSilentChange(silent.copy(silentMeasures = silent.silentMeasures + it)) },
+            )
         }
     }
 }

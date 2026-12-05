@@ -55,6 +55,11 @@ class MetronomeEngine(context: Context) {
         sequencer.sounds = SoundSet.build(settings, sampleRate, samples)
     }
 
+    /** Silent-measure trainer, or null. Can change while playing. */
+    var silence: SilenceProgram?
+        get() = sequencer.silence
+        set(value) { sequencer.silence = value }
+
     /** Practice program used from the next [start], or null for normal looping. */
     var practice: PracticeProgram?
         get() = sequencer.practice

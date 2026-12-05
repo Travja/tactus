@@ -19,6 +19,10 @@ import kotlin.math.min
  * With a [practice] program (read at [reset]), the sequencer plays a count-in, then the
  * phrase, repeating and stepping the tempo up toward the goal, and [bpm] is ignored.
  *
+ * With [silence], some measures play silently: their pulses are still counted and reported
+ * (flagged silent and muted) but make no sound. The trainer starts counting, beginning
+ * with audible measures, when it is turned on and after every practice count-in.
+ *
  * Pulses are decided [lookaheadFrames] before they play (and reported to [onPulse] then),
  * so things that react slowly, like the camera flash, can be started early. Changes to
  * tempo or pattern therefore apply up to that much later.
@@ -45,6 +49,9 @@ class Sequencer(
     /** Practice program to run from the next [reset], or null for normal looping. */
     @Volatile var practice: PracticeProgram? = null
 
+    /** Silent-measure trainer, or null. Changes apply from the next measure. */
+    @Volatile var silence: SilenceProgram? = null
+
     /** Called on the audio thread for every pulse, including muted ones. Keep it cheap. */
     var onPulse: ((PulseEvent) -> Unit)? = null
 
@@ -60,6 +67,11 @@ class Sequencer(
     private var measure = 0            // 0-based measure of the phrase
     private var countsLeft = 0         // count-in clicks still to play before the phrase
     private var goalReached = false
+
+    // Silent-measure state
+    private var appliedSilence: SilenceProgram? = null
+    private var silenceMeasure = 0     // measures since the trainer (re)started
+    private var measureSilent = false
 
     private val voices = Array(MAX_VOICES) { Voice() }
 
@@ -80,6 +92,10 @@ class Sequencer(
         queueHead = 0
         queueSize = 0
         queuedVoices.fill(null)
+
+        appliedSilence = silence
+        silenceMeasure = 0
+        measureSilent = false
 
         program = practice
         program?.let {
@@ -143,13 +159,26 @@ class Sequencer(
 
         val pending = pattern
         if (pending !== activePattern) switchPattern(pending)
+        if (pulseIndex == 0) startMeasure()
         val pulse = activePattern.pulses[pulseIndex]
-        enqueue(frame, sounds.forAccent(pulse.accent))
-        onPulse?.invoke(PulseEvent(pulseIndex, pulse, frame, currentBpm(), prog?.let { position(countIn = 0) }))
+        val silent = measureSilent && silence != null // turning the trainer off unmutes at once
+        if (!silent) enqueue(frame, sounds.forAccent(pulse.accent))
+        val reported = if (silent) pulse.copy(accent = Accent.MUTE) else pulse
+        onPulse?.invoke(PulseEvent(pulseIndex, reported, frame, currentBpm(), prog?.let { position(countIn = 0) }, silent))
 
         nextPulseFrame += pulse.duration * framesPerBeat()
         pulseIndex = (pulseIndex + 1) % activePattern.pulses.size
         if (prog != null && pulseIndex == 0) endOfMeasure(prog)
+    }
+
+    private fun startMeasure() {
+        val sp = silence
+        if (sp != appliedSilence) {
+            appliedSilence = sp
+            silenceMeasure = 0
+        }
+        measureSilent = sp?.isSilent(silenceMeasure) == true
+        silenceMeasure++
     }
 
     private fun triggerCountIn(prog: PracticeProgram, frame: Long) {
@@ -162,6 +191,7 @@ class Sequencer(
         if (countsLeft == 0) {
             activePattern = pattern
             pulseIndex = 0
+            silenceMeasure = 0 // every run starts with audible measures
         }
     }
 

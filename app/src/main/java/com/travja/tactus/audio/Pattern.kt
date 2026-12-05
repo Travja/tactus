@@ -52,6 +52,8 @@ data class Pattern(val pulses: List<Pulse>) {
  * @param index position in the measure's pattern, or -1 for a count-in click.
  * @param bpm the tempo in effect for this pulse.
  * @param practice where practice mode is, if it is running.
+ * @param silent true in a silent measure of the trainer. The pulse is then reported as
+ *   muted, so nothing sounds, flashes or vibrates, but the count carries on.
  */
 data class PulseEvent(
     val index: Int,
@@ -59,7 +61,18 @@ data class PulseEvent(
     val frame: Long,
     val bpm: Double = 0.0,
     val practice: PracticePosition? = null,
+    val silent: Boolean = false,
 )
+
+/** Silent-measure trainer: play [playMeasures], then go silent for [silentMeasures], repeating. */
+data class SilenceProgram(val playMeasures: Int, val silentMeasures: Int) {
+    init {
+        require(playMeasures >= 1 && silentMeasures >= 1)
+    }
+
+    /** Whether measure [n] (0-based, counted from when the trainer started) is silent. */
+    fun isSilent(n: Int) = n % (playMeasures + silentMeasures) >= playMeasures
+}
 
 /** Practice mode as the sequencer runs it: tempos in BPM, counts in tempo beats. */
 data class PracticeProgram(

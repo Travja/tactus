@@ -9,6 +9,8 @@ import com.travja.tactus.practice.PracticeSettings
 import com.travja.tactus.rhythm.Rhythm
 import com.travja.tactus.sound.SoundSettings
 import kotlinx.serialization.Serializable
+import com.travja.tactus.haptics.VibrationSettings
+import com.travja.tactus.practice.SilentSettings
 import kotlinx.serialization.json.Json
 
 /** Everything that is remembered between app launches. */
@@ -24,6 +26,8 @@ data class SavedSettings(
     val library: Library = Library(),
     val loadedPresetId: String? = null,
     val setlistPosition: SetlistPosition? = null,
+    val silent: SilentSettings = SilentSettings(),
+    val vibration: VibrationSettings = VibrationSettings(),
 )
 
 object SettingsCodec {
@@ -40,7 +44,11 @@ object SettingsCodec {
         if (text.isNullOrBlank()) return SavedSettings()
         return runCatching {
             val s = json.decodeFromString(SavedSettings.serializer(), text)
-            s.copy(rhythm = s.rhythm.normalized())
+            s.copy(
+                rhythm = s.rhythm.normalized(),
+                sounds = s.sounds.upgraded(),
+                library = s.library.copy(presets = s.library.presets.map { p -> p.copy(sounds = p.sounds.upgraded()) }),
+            )
         }.getOrDefault(SavedSettings())
     }
 }
