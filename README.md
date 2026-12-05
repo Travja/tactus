@@ -58,3 +58,9 @@ Runs the timing and rhythm tests, and renders screenshots of the main screen
 ## License
 
 MIT
+
+Third-party assets:
+
+- Cowbell sample from the [Versilian Community Sample Library](https://github.com/sgossner/VCSL),
+  CC0 1.0 (`licenses/VCSL-CC0.txt`)
+- [Outfit](https://github.com/Outfitio/Outfit-Fonts) font, SIL Open Font License (`licenses/Outfit-OFL.txt`)
