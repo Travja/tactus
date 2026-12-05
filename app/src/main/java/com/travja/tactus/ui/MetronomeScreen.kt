@@ -626,31 +626,17 @@ private fun Transport(
  */
 @Composable
 private fun RepeatIconButton(icon: ImageVector, description: String, enabled: Boolean, onStep: (Int) -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val step by rememberUpdatedState(onStep)
-    val repeated = remember { booleanArrayOf(false) }
-    LaunchedEffect(pressed) {
-        if (!pressed) return@LaunchedEffect
-        repeated[0] = false
-        delay(400)
-        var n = 0
-        while (true) {
-            repeated[0] = true
-            step(if (n++ < 10) 1 else 5)
-            delay(if (n < 10) 90L else 160L)
-        }
-    }
-    FilledTonalIconButton(
-        onClick = { if (!repeated[0]) step(1) },
+    // Tap: ±1. Hold: ±1 ten times, then ±5, so big tempo changes don't take forever.
+    RepeatStepButton(
+        icon = icon,
+        description = description,
         enabled = enabled,
-        interactionSource = interaction,
-        modifier = Modifier.size(56.dp),
-        colors = IconButtonDefaults.filledTonalIconButtonColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-        ),
-    ) { Icon(icon, contentDescription = description) }
+        onStep = { n -> onStep(if (n <= 10) 1 else 5) },
+        size = 56.dp,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        interval = { n -> if (n < 10) 90L else 160L },
+    )
 }
 
 /** Tap along to set the tempo. Fires on touch-down for accurate timing. */

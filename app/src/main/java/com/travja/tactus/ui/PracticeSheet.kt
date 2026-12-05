@@ -154,37 +154,27 @@ private fun formatMinutes(m: Double): String = when {
 private fun Stepper(label: String, value: String, onStep: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        RepeatButton(onStep = { onStep(-1) }) { Icon(TactusIcons.Remove, contentDescription = "Decrease $label") }
+        StepperButton(TactusIcons.Remove, "Decrease $label") { onStep(-1) }
         Text(
             value,
             style = MaterialTheme.typography.titleMedium,
             textAlign = TextAlign.Center,
             modifier = Modifier.width(120.dp),
         )
-        RepeatButton(onStep = { onStep(1) }) { Icon(TactusIcons.Add, contentDescription = "Increase $label") }
+        StepperButton(TactusIcons.Add, "Increase $label") { onStep(1) }
     }
 }
 
+/** Holding repeats, speeding up. */
 @Composable
-private fun RepeatButton(onStep: () -> Unit, content: @Composable () -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val step by rememberUpdatedState(onStep)
-    var repeated = remember { booleanArrayOf(false) }
-    LaunchedEffect(pressed) {
-        if (!pressed) return@LaunchedEffect
-        repeated[0] = false
-        delay(400)
-        var interval = 120L
-        while (true) {
-            repeated[0] = true
-            step()
-            delay(interval)
-            interval = (interval * 0.85).toLong().coerceAtLeast(30)
-        }
-    }
-    FilledTonalIconButton(
-        onClick = { if (!repeated[0]) step() },
-        interactionSource = interaction,
-    ) { content() }
+private fun StepperButton(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, onStep: () -> Unit) {
+    RepeatStepButton(
+        icon = icon,
+        description = description,
+        onStep = { onStep() },
+        size = 40.dp,
+        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        interval = { n -> (120 * Math.pow(0.85, n - 1.0)).toLong().coerceAtLeast(30) },
+    )
 }
